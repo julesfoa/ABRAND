@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useWriteContract, useWaitForTransactionReceipt, useReadContracts, useConfig } from 'wagmi'
+import { useWriteContract, useWaitForTransactionReceipt, useReadContracts, useConfig, useChainId } from 'wagmi'
 import { waitForTransactionReceipt } from '@wagmi/core'
 import { isAddress, parseUnits } from 'viem'
 import { useProtocol } from '@/hooks/useProtocol'
@@ -13,6 +13,7 @@ import {
   useContractAddresses,
   INVESTOR_ROLE,
   fundVaultAbi,
+  navOracleAbi,
 } from '@/lib/contracts'
 
 interface InvestorRow {
@@ -30,8 +31,47 @@ export default function AdminPage() {
 
 function AdminContent() {
   const { address, isAdmin, isManager, navPerShare, maxExitBps, isLoading, refetch } = useProtocol()
-  const { vaultAddress } = useContractAddresses()
+  const { vaultAddress, oracleAddress } = useContractAddresses()
   const config = useConfig()
+  const chainId = useChainId()
+
+  // ── Oracle NAV push ───────────────────────────────────────────────────────
+  const [oraclePending, setOraclePending] = useState(false)
+  const [oracleError, setOracleError] = useState<string | null>(null)
+  const [oracleDone, setOracleDone] = useState(false)
+  const { writeContractAsync: writeOracle } = useWriteContract()
+
+  async function handleOraclePush() {
+    if (!oracleAddress) { setOracleError('Oracle address not configured.'); return }
+    setOracleError(null)
+    setOracleDone(false)
+    setOraclePending(true)
+    try {
+      // 1. Fetch auditor-signed NAV payload
+      const res = await fetch(`/api/nav-attestation?chainId=${chainId}`)
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.error ?? `Attestation API error ${res.status}`)
+      }
+      const { nav, timestamp, nonce, sig } = await res.json()
+
+      // 2. Submit to NAVOracle.submitSignedNAV — EIP-712 sig is the only auth
+      const hash = await writeOracle({
+        address: oracleAddress,
+        abi: navOracleAbi,
+        functionName: 'submitSignedNAV',
+        args: [BigInt(nav), BigInt(timestamp), BigInt(nonce), sig as `0x${string}`],
+      })
+      await waitForTransactionReceipt(config, { hash })
+      setOracleDone(true)
+      refetch()
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.split('\n')[0].slice(0, 160) : 'Failed'
+      setOracleError(msg)
+    } finally {
+      setOraclePending(false)
+    }
+  }
 
   // NAV staleness state
   const [forceNavPending, setForceNavPending] = useState(false)
@@ -249,6 +289,31 @@ function AdminContent() {
           {forceNavDone && <p className="text-xs text-success">NAV timestamp reset. Deposits unblocked.</p>}
         </div>
       )}
+
+      {/* ── Oracle NAV Push ────────────────────────────────────────── */}
+      <section aria-label="Oracle NAV push" className="flex flex-col gap-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-medium text-muted uppercase tracking-wider">Oracle NAV Update</h2>
+          <span className="px-2 py-0.5 text-xs border border-accent/40 text-accent rounded font-mono">
+            Auditor signed
+          </span>
+        </div>
+        <p className="text-xs text-muted">
+          Fetches a signed NAV payload from the auditor attestation API and submits it
+          to the NAVOracle contract. The EIP-712 signature is the only authorization —
+          no admin role required.
+        </p>
+        <TxButton onClick={handleOraclePush} disabled={!oracleAddress} isPending={oraclePending}>
+          {oraclePending ? 'Pushing...' : 'Fetch & Push Signed NAV'}
+        </TxButton>
+        {oracleError && <p role="alert" className="text-sm text-error">{oracleError}</p>}
+        {oracleDone && <p className="text-sm text-success">NAV updated via oracle. Vault price refreshed.</p>}
+        {!oracleAddress && (
+          <p className="text-xs text-muted">Oracle address not configured (set NEXT_PUBLIC_ARC_ORACLE_ADDRESS or NEXT_PUBLIC_ORACLE_ADDRESS).</p>
+        )}
+      </section>
+
+      <hr className="border-border" />
 
       {/* ── NAV Update ─────────────────────────────────────────────── */}
       <section aria-label="Update NAV" className="flex flex-col gap-4">
