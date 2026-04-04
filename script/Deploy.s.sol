@@ -5,15 +5,24 @@ import "forge-std/Script.sol";
 import "../src/FundVault.sol";
 import "../src/NAVOracle.sol";
 import "../src/VaultFactory.sol";
+import "../src/MockFunctionsRouter.sol";
 import "../test/FundVault.t.sol"; // re-uses MockUSDC
 
 contract Deploy is Script {
-    // Chainlink Base Sepolia constants
-    address constant FUNCTIONS_ROUTER  = 0xf9B8fc078197181C841c296C876945aaa425B278;
-    bytes32 constant DON_ID            = 0x66756e2d626173652d7365706f6c69612d310000000000000000000000000000; // "fun-base-sepolia-1"
+    // ── Chain IDs ────────────────────────────────────────────────────────────
+    uint256 constant BASE_SEPOLIA_ID = 84532;
+    uint256 constant ARC_TESTNET_ID  = 5042002;
 
-    // JS source: fetches auditor-signed NAV from the mock API
-    // In production, replace with your hosted API URL
+    // ── Base Sepolia: real Chainlink Functions ────────────────────────────────
+    address constant FUNCTIONS_ROUTER_BASE = 0xf9B8fc078197181C841c296C876945aaa425B278;
+    bytes32 constant DON_ID_BASE = 0x66756e2d626173652d7365706f6c69612d310000000000000000000000000000; // "fun-base-sepolia-1"
+
+    // ── Arc: native USDC (ERC-20 interface at precompile address) ─────────────
+    address constant USDC_ARC = 0x3600000000000000000000000000000000000000;
+
+    // ── Chainlink Functions JS source ─────────────────────────────────────────
+    // Fetches auditor-signed NAV from the mock attestation API.
+    // In production: replace URL with your hosted endpoint.
     string constant JS_SOURCE =
         "const res = await Functions.makeHttpRequest({"
         "  url: secrets.NAV_API_URL || 'https://your-frontend.vercel.app/api/nav-attestation',"
@@ -29,22 +38,33 @@ contract Deploy is Script {
     function run() external {
         uint256 deployerKey = vm.envUint("PRIVATE_KEY");
         address deployer    = vm.addr(deployerKey);
+        uint256 chainId     = block.chainid;
 
-        uint256 maxStaleness   = vm.envOr("MAX_NAV_STALENESS", uint256(30 minutes));
-        uint64  subscriptionId = uint64(vm.envOr("CHAINLINK_SUB_ID", uint256(0)));
+        uint256 maxStaleness   = vm.envOr("MAX_NAV_STALENESS",    uint256(30 minutes));
+        uint64  subscriptionId = uint64(vm.envOr("CHAINLINK_SUB_ID",    uint256(0)));
         uint32  gasLimit       = uint32(vm.envOr("CHAINLINK_GAS_LIMIT", uint256(300_000)));
-        uint256 reqInterval    = vm.envOr("NAV_REQUEST_INTERVAL", uint256(1 hours));
+        uint256 reqInterval    = vm.envOr("NAV_REQUEST_INTERVAL",  uint256(1 hours));
 
         vm.startBroadcast(deployerKey);
 
-        // 1. Deploy mock USDC (6 decimals)
-        MockUSDC usdc = new MockUSDC();
-        usdc.mint(deployer, 1_000_000 * 1e6);
+        // ── 1. USDC ───────────────────────────────────────────────────────────
+        address usdcAddr;
+        if (chainId == ARC_TESTNET_ID) {
+            // Arc has native USDC as a precompile — use the ERC-20 interface
+            usdcAddr = USDC_ARC;
+            console.log("Using Arc native USDC:", USDC_ARC);
+        } else {
+            // Base Sepolia (and local anvil): deploy MockUSDC
+            MockUSDC usdc = new MockUSDC();
+            usdc.mint(deployer, 1_000_000 * 1e6);
+            usdcAddr = address(usdc);
+            console.log("Deployed MockUSDC:    ", usdcAddr);
+        }
 
-        // 2. Deploy factory and vault
+        // ── 2. Vault ──────────────────────────────────────────────────────────
         VaultFactory factory = new VaultFactory();
         address vaultAddr = factory.deployVault(
-            address(usdc),
+            usdcAddr,
             "ABRAND Fund1 Vehicle1",
             "ABR-F1V1",
             1e6,          // initialNav = $1.00
@@ -52,39 +72,66 @@ contract Deploy is Script {
         );
         FundVault vault = FundVault(vaultAddr);
 
-        // 3. Deploy NAVOracle
+        // ── 3. Functions router ───────────────────────────────────────────────
+        address functionsRouter;
+        bytes32 donId;
+
+        if (chainId == ARC_TESTNET_ID) {
+            // Arc: deploy stub router — admin fulfills requests manually
+            MockFunctionsRouter mockRouter = new MockFunctionsRouter();
+            functionsRouter = address(mockRouter);
+            donId = bytes32(0);
+            console.log("Deployed MockFunctionsRouter:", functionsRouter);
+            console.log("  -> use MockFunctionsRouter.fulfillRequest() to push NAV updates");
+        } else {
+            // Base Sepolia: real Chainlink Functions
+            functionsRouter = FUNCTIONS_ROUTER_BASE;
+            donId = DON_ID_BASE;
+            console.log("Using Chainlink Functions router:", functionsRouter);
+        }
+
+        // ── 4. NAVOracle ──────────────────────────────────────────────────────
         NAVOracle oracle = new NAVOracle(
-            FUNCTIONS_ROUTER,
+            functionsRouter,
             vaultAddr,
             subscriptionId,
             gasLimit,
-            DON_ID,
+            donId,
             reqInterval,
             JS_SOURCE
         );
 
-        // 4. Grant oracle NAV_UPDATER_ROLE on the vault
+        // ── 5. Wire up roles ──────────────────────────────────────────────────
         vault.grantRole(vault.NAV_UPDATER_ROLE(), address(oracle));
-
-        // 5. Add deployer as initial auditor on the oracle (for demo)
-        //    In production: replace with a real auditor EOA
-        oracle.addAuditor(deployer);
+        oracle.addAuditor(deployer); // demo auditor = deployer; replace in prod
 
         vm.stopBroadcast();
 
+        // ── Summary ───────────────────────────────────────────────────────────
+        string memory chainName = chainId == ARC_TESTNET_ID ? "Arc Testnet" :
+                                  chainId == BASE_SEPOLIA_ID ? "Base Sepolia" : "Unknown";
+
         console.log("=== ABRAND Deployment ===");
+        console.log("Chain:            ", chainName);
+        console.log("Chain ID:         ", chainId);
         console.log("Deployer:         ", deployer);
-        console.log("MockUSDC:         ", address(usdc));
+        console.log("USDC:             ", usdcAddr);
         console.log("Factory:          ", address(factory));
         console.log("Vault (F1V1):     ", vaultAddr);
         console.log("NAVOracle:        ", address(oracle));
+        console.log("FunctionsRouter:  ", functionsRouter);
         console.log("Max staleness:    ", maxStaleness, "seconds");
-        console.log("Chainlink sub ID: ", subscriptionId);
         console.log("==========================");
         console.log("Next steps:");
-        console.log("  1. Copy vault address to .env.local NEXT_PUBLIC_VAULT_ADDRESS");
-        console.log("  2. Add oracle address to Chainlink Automation upkeep");
-        console.log("  3. Fund Chainlink subscription with LINK");
+        if (chainId == ARC_TESTNET_ID) {
+            console.log("  1. Copy vault + oracle addresses to .env.local (ARC_ prefix)");
+            console.log("  2. To update NAV: call MockFunctionsRouter.fulfillRequest()");
+            console.log("     with an auditor-signed payload from /api/nav-attestation?chainId=5042002");
+        } else {
+            console.log("  1. Copy vault address to .env.local NEXT_PUBLIC_VAULT_ADDRESS");
+            console.log("  2. Add oracle to Chainlink Automation upkeep");
+            console.log("  3. Fund Chainlink subscription with LINK");
+        }
         console.log("==========================");
     }
 }
