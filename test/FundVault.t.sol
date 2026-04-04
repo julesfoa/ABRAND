@@ -22,15 +22,17 @@ contract FundVaultTest is Test {
     FundVault vault;
     MockUSDC usdc;
 
-    address admin    = address(this);
-    address investor = makeAddr("investor");
-    address stranger = makeAddr("stranger");
-    address manager  = makeAddr("manager");
+    address admin      = address(this);
+    address investor   = makeAddr("investor");
+    address bgInvestor = makeAddr("bgInvestor"); // holds 900 USDC so test investor is ~10% of supply
+    address stranger   = makeAddr("stranger");
+    address manager    = makeAddr("manager");
 
-    uint256 constant INITIAL_NAV   = 1e6;
-    uint256 constant MAX_STALENESS = 7 days;
-    uint256 constant ONE_USDC      = 1e6;
-    uint256 constant ONE_SHARE     = 1e18;
+    uint256 constant INITIAL_NAV    = 1e6;
+    uint256 constant MAX_STALENESS  = 7 days;
+    uint256 constant ONE_USDC       = 1e6;
+    uint256 constant ONE_SHARE      = 1e18;
+    uint256 constant COOLDOWN       = 5 minutes;
 
     function setUp() public {
         usdc = new MockUSDC();
@@ -43,7 +45,15 @@ contract FundVaultTest is Test {
         );
 
         vault.grantRole(vault.INVESTOR_ROLE(), investor);
+        vault.grantRole(vault.INVESTOR_ROLE(), bgInvestor);
         vault.grantRole(vault.NAV_UPDATER_ROLE(), manager);
+
+        // bgInvestor deposits 900 USDC so test investor's 100 USDC = 10% of total supply
+        usdc.mint(bgInvestor, 900 * ONE_USDC);
+        vm.startPrank(bgInvestor);
+        usdc.approve(address(vault), type(uint256).max);
+        vault.deposit(900 * ONE_USDC, bgInvestor);
+        vm.stopPrank();
 
         usdc.mint(investor, 1000 * ONE_USDC);
         vm.prank(investor);
@@ -54,12 +64,13 @@ contract FundVaultTest is Test {
 
     function test_deposit_whitelisted() public {
         uint256 depositAmount = 100 * ONE_USDC;
+        uint256 vaultUsdcBefore = usdc.balanceOf(address(vault));
 
         vm.prank(investor);
         uint256 shares = vault.deposit(depositAmount, investor);
 
         assertGt(shares, 0, "should receive shares");
-        assertEq(usdc.balanceOf(address(vault)), depositAmount, "vault holds USDC");
+        assertEq(usdc.balanceOf(address(vault)) - vaultUsdcBefore, depositAmount, "vault received USDC");
         assertEq(vault.balanceOf(investor), shares, "investor holds shares");
     }
 
@@ -67,9 +78,32 @@ contract FundVaultTest is Test {
         usdc.mint(stranger, 100 * ONE_USDC);
         vm.startPrank(stranger);
         usdc.approve(address(vault), type(uint256).max);
-        vm.expectRevert("FundVault: not whitelisted");
+        vm.expectRevert("FundVault: caller not whitelisted");
         vault.deposit(100 * ONE_USDC, stranger);
         vm.stopPrank();
+    }
+
+    // Non-whitelisted caller cannot deposit to a whitelisted receiver.
+    function test_deposit_callerNotWhitelisted_reverts() public {
+        usdc.mint(stranger, 100 * ONE_USDC);
+        vm.startPrank(stranger);
+        usdc.approve(address(vault), type(uint256).max);
+        vm.expectRevert("FundVault: caller not whitelisted");
+        vault.deposit(100 * ONE_USDC, investor); // receiver is whitelisted, caller is not
+        vm.stopPrank();
+    }
+
+    // Whitelisted caller cannot deposit to a non-whitelisted receiver.
+    function test_deposit_receiverNotWhitelisted_reverts() public {
+        vm.prank(investor);
+        vm.expectRevert("FundVault: receiver not whitelisted");
+        vault.deposit(100 * ONE_USDC, stranger);
+    }
+
+    // Entry rule constants are publicly readable.
+    function test_entryRules_constants() public view {
+        assertEq(vault.MIN_DEPOSIT(),   0);
+        assertEq(vault.LOCKUP_PERIOD(), 0);
     }
 
     function test_deposit_zeroAmount_reverts() public {
@@ -309,6 +343,8 @@ contract FundVaultTest is Test {
         vm.prank(investor);
         vault.requestRedeem(shares);
 
+        skip(COOLDOWN + 1);
+
         uint256 investorUsdcBefore = usdc.balanceOf(investor);
 
         vm.prank(manager);
@@ -330,6 +366,8 @@ contract FundVaultTest is Test {
         vm.prank(manager);
         vault.updateNAV(newNav);
 
+        skip(COOLDOWN + 1);
+
         uint256 investorUsdcBefore = usdc.balanceOf(investor);
         vm.prank(manager);
         vault.fulfillRedemption(investor);
@@ -345,11 +383,82 @@ contract FundVaultTest is Test {
         vault.fulfillRedemption(investor);
     }
 
+    function test_fulfillRedemption_cooldownNotElapsed_reverts() public {
+        uint256 shares = _depositAndGetShares(100 * ONE_USDC);
+        vm.prank(investor);
+        vault.requestRedeem(shares);
+
+        // 1 second before cooldown expires
+        skip(COOLDOWN - 1);
+        vm.prank(manager);
+        vm.expectRevert("FundVault: cooldown not elapsed");
+        vault.fulfillRedemption(investor);
+    }
+
+    function test_forceFulfillRedemption_skips_cooldown() public {
+        uint256 shares = _depositAndGetShares(100 * ONE_USDC);
+        vm.prank(investor);
+        vault.requestRedeem(shares);
+
+        // Do NOT skip time — cooldown has not elapsed
+        uint256 usdcBefore = usdc.balanceOf(investor);
+        // admin (address(this)) can bypass cooldown
+        vault.forceFulfillRedemption(investor);
+        assertGt(usdc.balanceOf(investor), usdcBefore, "investor received USDC");
+        (uint256 pendingShares,,) = vault.redemptionRequests(investor);
+        assertEq(pendingShares, 0, "request cleared");
+    }
+
+    function test_forceFulfillRedemption_nonAdmin_reverts() public {
+        uint256 shares = _depositAndGetShares(100 * ONE_USDC);
+        vm.prank(investor);
+        vault.requestRedeem(shares);
+
+        vm.prank(stranger);
+        vm.expectRevert();
+        vault.forceFulfillRedemption(investor);
+    }
+
     function test_standardRedeem_reverts() public {
         uint256 shares = _depositAndGetShares(100 * ONE_USDC);
         vm.prank(investor);
         vm.expectRevert("FundVault: use requestRedeem");
         vault.redeem(shares, investor, investor);
+    }
+
+    // ── Exit rules ────────────────────────────────────────────────────────────
+
+    function test_requestRedeem_exceedsMaxExit_reverts() public {
+        // Deposit so investor holds ~10% of supply; try to redeem 11%
+        uint256 shares = _depositAndGetShares(100 * ONE_USDC); // investor = 100/(900+100) = 10%
+        uint256 overLimit = (vault.totalSupply() * vault.maxExitBps()) / 10000 + 1;
+        // Give investor enough shares to hit the limit
+        usdc.mint(investor, 1000 * ONE_USDC);
+        vm.prank(investor);
+        vault.deposit(1000 * ONE_USDC, investor); // now investor has plenty of shares
+        uint256 tooMany = (vault.totalSupply() * vault.maxExitBps()) / 10000 + 1;
+
+        vm.prank(investor);
+        vm.expectRevert("FundVault: exceeds max exit size");
+        vault.requestRedeem(tooMany);
+    }
+
+    function test_setMaxExitBps_admin() public {
+        vault.setMaxExitBps(500); // 5%
+        assertEq(vault.maxExitBps(), 500);
+    }
+
+    function test_setMaxExitBps_nonAdmin_reverts() public {
+        vm.prank(stranger);
+        vm.expectRevert();
+        vault.setMaxExitBps(500);
+    }
+
+    function test_setMaxExitBps_outOfRange_reverts() public {
+        vm.expectRevert("FundVault: bps out of range");
+        vault.setMaxExitBps(0);
+        vm.expectRevert("FundVault: bps out of range");
+        vault.setMaxExitBps(10001);
     }
 
     // ── Access control ────────────────────────────────────────────────────────
@@ -381,7 +490,7 @@ contract FundVaultTest is Test {
         usdc.mint(manager, 100 * ONE_USDC);
         vm.startPrank(manager);
         usdc.approve(address(vault), type(uint256).max);
-        vm.expectRevert("FundVault: not whitelisted");
+        vm.expectRevert("FundVault: caller not whitelisted");
         vault.deposit(100 * ONE_USDC, manager);
         vm.stopPrank();
     }

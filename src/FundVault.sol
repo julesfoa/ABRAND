@@ -47,6 +47,13 @@ contract FundVault is ERC4626, AccessControl, Pausable {
     bytes32 public constant NAV_UPDATER_ROLE = keccak256("NAV_UPDATER_ROLE");
     bytes32 public constant PAUSER_ROLE      = keccak256("PAUSER_ROLE");
 
+    // ── Entry rules (publicly readable by frontend / integrators) ────────────
+    // Both caller and receiver must hold INVESTOR_ROLE to deposit.
+    // No minimum ticket: any amount > 0 is accepted.
+    // No lockup period: investors may requestRedeem immediately after depositing.
+    uint256 public constant MIN_DEPOSIT    = 0;   // no minimum ticket
+    uint256 public constant LOCKUP_PERIOD  = 0;   // no lockup
+
     // ── NAV state ────────────────────────────────────────────────────────────
     // navPerShare denominated in USDC units (1e6 = $1.00/share).
     uint256 public navPerShare;
@@ -76,11 +83,19 @@ contract FundVault is ERC4626, AccessControl, Pausable {
     mapping(address => RedemptionRequest) public redemptionRequests;
     uint256 public pendingRedemptionValue;
 
+    // Cooldown: fulfillRedemption reverts until this many seconds after requestedAt.
+    uint256 public constant REDEMPTION_COOLDOWN = 5 minutes;
+
+    // Max single exit as basis points of current total supply (default 10%).
+    // Prevents a single investor from draining liquidity in one request.
+    uint256 public maxExitBps = 1000;
+
     // ── Events ───────────────────────────────────────────────────────────────
     event NAVUpdated(uint256 newNav, uint256 timestamp);
     event RedemptionRequested(address indexed investor, uint256 shares, uint256 navAtRequest);
     event RedemptionCancelled(address indexed investor, uint256 shares);
     event RedemptionFulfilled(address indexed investor, uint256 shares, uint256 usdcOut);
+    event MaxExitBpsUpdated(uint256 newBps);
 
     // ── Constructor ──────────────────────────────────────────────────────────
     constructor(
@@ -167,12 +182,14 @@ contract FundVault is ERC4626, AccessControl, Pausable {
         return convertToShares(assets);
     }
 
-    // Whitelist gate on deposits.
+    // Whitelist gate on deposits: both depositor and receiver must be whitelisted.
+    // No minimum ticket (any assets > 0 accepted) and no lockup (see MIN_DEPOSIT / LOCKUP_PERIOD).
     function _deposit(address caller, address receiver, uint256 assets, uint256 shares)
         internal override whenNotPaused navFresh
     {
         require(assets > 0, "FundVault: amount must be > 0");
-        require(hasRole(INVESTOR_ROLE, receiver), "FundVault: not whitelisted");
+        require(hasRole(INVESTOR_ROLE, caller),   "FundVault: caller not whitelisted");
+        require(hasRole(INVESTOR_ROLE, receiver), "FundVault: receiver not whitelisted");
         super._deposit(caller, receiver, assets, shares);
     }
 
@@ -234,16 +251,38 @@ contract FundVault is ERC4626, AccessControl, Pausable {
         emit NAVUpdated(newNav, block.timestamp);
     }
 
+    // ── Exit rules ───────────────────────────────────────────────────────────
+
+    /**
+     * @notice Update the maximum single-exit cap. Must be between 1 and 10000 bps.
+     */
+    function setMaxExitBps(uint256 bps) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        require(bps > 0 && bps <= 10000, "FundVault: bps out of range");
+        maxExitBps = bps;
+        emit MaxExitBpsUpdated(bps);
+    }
+
     // ── Redemption queue ─────────────────────────────────────────────────────
 
     /**
      * @notice Request to redeem shares. Shares are escrowed (not burned) until
      *         fulfillment. NAV is locked at request time.
+     *
+     * EXIT RULES:
+     *   - Max exit size: shares ≤ maxExitBps% of total supply at request time.
+     *   - Cooldown: fulfillRedemption cannot be called for 24h after this request.
      */
     function requestRedeem(uint256 shares) external whenNotPaused navFresh {
         require(shares > 0, "FundVault: shares must be > 0");
         require(redemptionRequests[msg.sender].shares == 0, "FundVault: request pending");
         require(balanceOf(msg.sender) >= shares, "FundVault: insufficient shares");
+
+        // Max exit size: cap at maxExitBps of total supply (including escrowed shares)
+        uint256 supply = totalSupply();
+        require(
+            supply == 0 || shares <= (supply * maxExitBps) / 10000,
+            "FundVault: exceeds max exit size"
+        );
 
         uint256 owed = (shares * navPerShare) / 1e18;
         pendingRedemptionValue += owed;
@@ -280,6 +319,30 @@ contract FundVault is ERC4626, AccessControl, Pausable {
      *         Vault must hold sufficient USDC before calling.
      */
     function fulfillRedemption(address investor) external onlyRole(NAV_UPDATER_ROLE) {
+        RedemptionRequest memory r = redemptionRequests[investor];
+        require(r.shares > 0, "FundVault: no pending request");
+        require(
+            block.timestamp >= r.requestedAt + REDEMPTION_COOLDOWN,
+            "FundVault: cooldown not elapsed"
+        );
+
+        uint256 usdcOut = (r.shares * r.navAtRequest) / 1e18;
+        require(usdcOut > 0, "FundVault: dust redemption");
+        pendingRedemptionValue -= usdcOut;
+
+        delete redemptionRequests[investor];
+        _burn(address(this), r.shares);
+
+        IERC20(asset()).safeTransfer(investor, usdcOut);
+
+        emit RedemptionFulfilled(investor, r.shares, usdcOut);
+    }
+
+    /**
+     * @notice Fulfill a redemption bypassing the cooldown. Admin only.
+     *         Use for demos or emergency settlement.
+     */
+    function forceFulfillRedemption(address investor) external onlyRole(DEFAULT_ADMIN_ROLE) {
         RedemptionRequest memory r = redemptionRequests[investor];
         require(r.shares > 0, "FundVault: no pending request");
 

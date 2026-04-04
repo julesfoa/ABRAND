@@ -152,6 +152,70 @@ contract NAVOracle is FunctionsClient, AutomationCompatibleInterface, EIP712, Ow
         emit NAVRequestSent(requestId);
     }
 
+    // ── Shared NAV verification & application ────────────────────────────────
+
+    /**
+     * @notice Verify an auditor-signed NAV payload and push it to the vault.
+     *         Shared by both fulfillRequest (Chainlink path) and submitSignedNAV
+     *         (direct path). Extracted to avoid code duplication.
+     */
+    function _applySignedNAV(
+        uint256 nav,
+        uint256 timestamp,
+        uint256 nonce,
+        bytes memory sig
+    ) internal {
+        // Reject stale payloads.
+        require(
+            timestamp + MAX_PAYLOAD_AGE >= block.timestamp,
+            "NAVOracle: payload too old"
+        );
+        // Timestamp must be newer than last NAV update.
+        require(
+            timestamp > vault.navUpdatedAt(),
+            "NAVOracle: timestamp not newer"
+        );
+        // Replay protection: nonce must advance monotonically.
+        require(nonce > lastNonce, "NAVOracle: nonce replay");
+
+        // EIP-712 signature verification.
+        bytes32 structHash = keccak256(abi.encode(
+            NAV_UPDATE_TYPEHASH,
+            address(vault),
+            nav,
+            timestamp,
+            nonce
+        ));
+        bytes32 digest = _hashTypedDataV4(structHash);
+        address signer = digest.recover(sig);
+
+        require(isAuditor[signer], "NAVOracle: invalid signer");
+        require(nav > 0, "NAVOracle: nav must be > 0");
+
+        lastNonce = nonce;
+        vault.updateNAV(nav);
+
+        emit NAVUpdatedViaOracle(nav, timestamp, signer);
+    }
+
+    // ── Direct signed-NAV submission (demo / Chainlink-free path) ────────────
+
+    /**
+     * @notice Submit a pre-signed NAV update directly, without going through
+     *         Chainlink Functions. Useful for demos and emergency manual updates.
+     *
+     *         Anyone can call this — the EIP-712 signature is the only auth.
+     *         The auditor server's GET /nav endpoint produces compatible payloads.
+     */
+    function submitSignedNAV(
+        uint256 nav,
+        uint256 timestamp,
+        uint256 nonce,
+        bytes calldata sig
+    ) external {
+        _applySignedNAV(nav, timestamp, nonce, sig);
+    }
+
     // ── Chainlink Functions callback ─────────────────────────────────────────
 
     /**
@@ -171,38 +235,7 @@ contract NAVOracle is FunctionsClient, AutomationCompatibleInterface, EIP712, Ow
         (uint256 nav, uint256 timestamp, uint256 nonce, bytes memory sig) =
             abi.decode(response, (uint256, uint256, uint256, bytes));
 
-        // Reject stale payloads (delayed DON delivery).
-        // Use addition to avoid underflow when block.timestamp < MAX_PAYLOAD_AGE.
-        require(
-            timestamp + MAX_PAYLOAD_AGE >= block.timestamp,
-            "NAVOracle: payload too old"
-        );
-        // Timestamp must be newer than last NAV update
-        require(
-            timestamp > vault.navUpdatedAt(),
-            "NAVOracle: timestamp not newer"
-        );
-        // Replay protection: nonce must advance monotonically
-        require(nonce > lastNonce, "NAVOracle: nonce replay");
-
-        // EIP-712 signature verification
-        bytes32 structHash = keccak256(abi.encode(
-            NAV_UPDATE_TYPEHASH,
-            address(vault),
-            nav,
-            timestamp,
-            nonce
-        ));
-        bytes32 digest = _hashTypedDataV4(structHash);
-        address signer = digest.recover(sig);
-
-        require(isAuditor[signer], "NAVOracle: invalid signer");
-        require(nav > 0, "NAVOracle: nav must be > 0");
-
-        lastNonce = nonce;
-        vault.updateNAV(nav);
-
-        emit NAVUpdatedViaOracle(nav, timestamp, signer);
+        _applySignedNAV(nav, timestamp, nonce, sig);
     }
 
     // ── Admin ────────────────────────────────────────────────────────────────
