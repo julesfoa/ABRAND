@@ -1,9 +1,40 @@
 import { keccak256, toHex } from 'viem'
+import { useChainId } from 'wagmi'
 
-// Addresses
-export const VAULT_ADDRESS = process.env.NEXT_PUBLIC_VAULT_ADDRESS as `0x${string}`
-export const USDC_ADDRESS = (process.env.NEXT_PUBLIC_USDC_ADDRESS ?? '0x036CbD53842c5426634e7929541eC2318f3dCF7e') as `0x${string}`
-export const ADMIN_ADDRESS = (process.env.NEXT_PUBLIC_ADMIN_ADDRESS ?? '') as `0x${string}`
+// ── Chain IDs ────────────────────────────────────────────────────────────────
+export const BASE_SEPOLIA_ID = 84532
+export const ARC_TESTNET_ID  = 5042002
+
+// ── Per-chain address maps ────────────────────────────────────────────────────
+export const VAULT_ADDRESS_BY_CHAIN: Record<number, `0x${string}`> = {
+  [BASE_SEPOLIA_ID]: (process.env.NEXT_PUBLIC_VAULT_ADDRESS ?? '') as `0x${string}`,
+  [ARC_TESTNET_ID]:  (process.env.NEXT_PUBLIC_ARC_VAULT_ADDRESS ?? '') as `0x${string}`,
+}
+
+export const USDC_ADDRESS_BY_CHAIN: Record<number, `0x${string}`> = {
+  [BASE_SEPOLIA_ID]: (process.env.NEXT_PUBLIC_USDC_ADDRESS ?? '0x036CbD53842c5426634e7929541eC2318f3dCF7e') as `0x${string}`,
+  [ARC_TESTNET_ID]:  '0x3600000000000000000000000000000000000000',
+}
+
+export const ORACLE_ADDRESS_BY_CHAIN: Record<number, `0x${string}`> = {
+  [BASE_SEPOLIA_ID]: (process.env.NEXT_PUBLIC_ORACLE_ADDRESS ?? '') as `0x${string}`,
+  [ARC_TESTNET_ID]:  (process.env.NEXT_PUBLIC_ARC_ORACLE_ADDRESS ?? '') as `0x${string}`,
+}
+
+// ── Hook: returns addresses for the connected chain ───────────────────────────
+export function useContractAddresses() {
+  const chainId = useChainId()
+  return {
+    vaultAddress:  VAULT_ADDRESS_BY_CHAIN[chainId]  ?? VAULT_ADDRESS_BY_CHAIN[BASE_SEPOLIA_ID],
+    usdcAddress:   USDC_ADDRESS_BY_CHAIN[chainId]   ?? USDC_ADDRESS_BY_CHAIN[BASE_SEPOLIA_ID],
+    oracleAddress: ORACLE_ADDRESS_BY_CHAIN[chainId] ?? ORACLE_ADDRESS_BY_CHAIN[BASE_SEPOLIA_ID],
+  }
+}
+
+// ── Static fallbacks (Base Sepolia — used in server-side / non-hook contexts) ─
+export const VAULT_ADDRESS  = VAULT_ADDRESS_BY_CHAIN[BASE_SEPOLIA_ID]
+export const USDC_ADDRESS   = USDC_ADDRESS_BY_CHAIN[BASE_SEPOLIA_ID]
+export const ADMIN_ADDRESS  = (process.env.NEXT_PUBLIC_ADMIN_ADDRESS ?? '') as `0x${string}`
 
 // Role hashes (mirrors FundVault.sol constants)
 export const INVESTOR_ROLE = keccak256(toHex('INVESTOR_ROLE')) as `0x${string}`

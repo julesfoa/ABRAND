@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
 import { useAccount } from 'wagmi'
-import { VAULT_ADDRESS, USDC_ADDRESS, erc20Abi, fundVaultAbi, parseUSDC } from '@/lib/contracts'
+import { useContractAddresses, erc20Abi, fundVaultAbi, parseUSDC } from '@/lib/contracts'
 
 export type DepositState =
   | 'IDLE'
@@ -16,6 +16,7 @@ export type DepositState =
 
 export function useDepositFlow() {
   const { address } = useAccount()
+  const { vaultAddress, usdcAddress } = useContractAddresses()
   const [state, setState] = useState<DepositState>('IDLE')
   const [error, setError] = useState<string | null>(null)
   const [amount, setAmount] = useState('')
@@ -50,7 +51,7 @@ export function useDepositFlow() {
     setState('APPROVE_CONFIRMED')
     const parsed = parseUSDC(amount)
     writeDeposit({
-      address: VAULT_ADDRESS,
+      address: vaultAddress,
       abi: fundVaultAbi,
       functionName: 'deposit',
       args: [parsed, address],
@@ -84,10 +85,10 @@ export function useDepositFlow() {
     resetDeposit()
     setState('APPROVING')
     writeApprove({
-      address: USDC_ADDRESS,
+      address: usdcAddress,
       abi: erc20Abi,
       functionName: 'approve',
-      args: [VAULT_ADDRESS, parsed],
+      args: [vaultAddress, parsed],
     })
   }
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
-import { VAULT_ADDRESS, fundVaultAbi, parseShares } from '@/lib/contracts'
+import { useContractAddresses, fundVaultAbi, parseShares } from '@/lib/contracts'
 
 export type RedeemState =
   | 'IDLE'
@@ -13,6 +13,7 @@ export type RedeemState =
   | 'REQUEST_FAILED'
 
 export function useRedeemFlow() {
+  const { vaultAddress } = useContractAddresses()
   const [state, setState] = useState<RedeemState>('IDLE')
   const [error, setError] = useState<string | null>(null)
   const [amount, setAmount] = useState('')
@@ -73,7 +74,7 @@ export function useRedeemFlow() {
     resetRequest()
     setState('REQUESTING')
     writeRequest({
-      address: VAULT_ADDRESS,
+      address: vaultAddress,
       abi: fundVaultAbi,
       functionName: 'requestRedeem',
       args: [parsed],
@@ -84,7 +85,7 @@ export function useRedeemFlow() {
     setError(null)
     resetCancel()
     writeCancel({
-      address: VAULT_ADDRESS,
+      address: vaultAddress,
       abi: fundVaultAbi,
       functionName: 'cancelRedemption',
     })

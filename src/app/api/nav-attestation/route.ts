@@ -6,21 +6,25 @@
  * hackathon demo, the team signs as the auditor using AUDITOR_PRIVATE_KEY.
  *
  * Chainlink Functions JS source fetches this endpoint on each upkeep cycle.
+ * For Arc (MockFunctionsRouter), call this manually and pass the result to fulfillRequest().
  *
  * Response shape:
  *   { nav: string, timestamp: string, nonce: string, sig: string }
  *   All numeric values are stringified BigInt hex (0x-prefixed) for safe JSON transport.
+ *
+ * Query params:
+ *   ?chainId=5042002   — sign for Arc testnet oracle (default: Base Sepolia)
  */
 
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { createWalletClient, http, toHex } from "viem";
 import fs from "fs";
 import path from "path";
 import { privateKeyToAccount } from "viem/accounts";
 import { baseSepolia } from "viem/chains";
+import { arcTestnet } from "@/lib/wagmi";
+import { BASE_SEPOLIA_ID, ARC_TESTNET_ID } from "@/lib/contracts";
 
-const VAULT_ADDRESS = process.env.NEXT_PUBLIC_VAULT_ADDRESS as `0x${string}`;
-const ORACLE_ADDRESS = process.env.NEXT_PUBLIC_ORACLE_ADDRESS as `0x${string}`;
 const AUDITOR_PRIVATE_KEY = process.env.AUDITOR_PRIVATE_KEY as `0x${string}`;
 
 // NAV is set here by the fund manager. In production, this would be fetched
@@ -30,53 +34,64 @@ const CURRENT_NAV_USDC = BigInt(
   process.env.DEMO_NAV_USDC ?? "1050000" // 1.05e6 = $1.05
 );
 
-// Nonce persisted to disk so server restarts don't reset it.
-// In production, use a database with atomic increment.
-const NONCE_FILE = path.join(process.cwd(), ".nonce");
+// Per-chain vault + oracle addresses
+const VAULT_BY_CHAIN: Record<number, string | undefined> = {
+  [BASE_SEPOLIA_ID]: process.env.NEXT_PUBLIC_VAULT_ADDRESS,
+  [ARC_TESTNET_ID]:  process.env.NEXT_PUBLIC_ARC_VAULT_ADDRESS,
+};
 
-function readNonce(): bigint {
+const ORACLE_BY_CHAIN: Record<number, string | undefined> = {
+  [BASE_SEPOLIA_ID]: process.env.NEXT_PUBLIC_ORACLE_ADDRESS,
+  [ARC_TESTNET_ID]:  process.env.NEXT_PUBLIC_ARC_ORACLE_ADDRESS,
+};
+
+// Nonce persisted per-chain to avoid cross-chain replay.
+function nonceFile(chainId: number): string {
+  return path.join(process.cwd(), `.nonce-${chainId}`);
+}
+
+function readNonce(chainId: number): bigint {
   try {
-    return BigInt(fs.readFileSync(NONCE_FILE, "utf8").trim());
+    return BigInt(fs.readFileSync(nonceFile(chainId), "utf8").trim());
   } catch {
     return BigInt(1);
   }
 }
 
-function writeNonce(nonce: bigint): void {
-  fs.writeFileSync(NONCE_FILE, nonce.toString(), "utf8");
+function writeNonce(chainId: number, nonce: bigint): void {
+  fs.writeFileSync(nonceFile(chainId), nonce.toString(), "utf8");
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const chainId = parseInt(req.nextUrl.searchParams.get("chainId") ?? String(BASE_SEPOLIA_ID));
+  const chain = chainId === ARC_TESTNET_ID ? arcTestnet : baseSepolia;
+
+  const vaultAddress = VAULT_BY_CHAIN[chainId] as `0x${string}` | undefined;
+  const oracleAddress = ORACLE_BY_CHAIN[chainId] as `0x${string}` | undefined;
+
   if (!AUDITOR_PRIVATE_KEY) {
-    return NextResponse.json(
-      { error: "AUDITOR_PRIVATE_KEY not set" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "AUDITOR_PRIVATE_KEY not set" }, { status: 500 });
   }
-  if (!VAULT_ADDRESS || !ORACLE_ADDRESS) {
+  if (!vaultAddress || !oracleAddress) {
     return NextResponse.json(
-      { error: "VAULT or ORACLE address not configured" },
+      { error: `VAULT or ORACLE address not configured for chainId ${chainId}` },
       { status: 500 }
     );
   }
 
   const account = privateKeyToAccount(AUDITOR_PRIVATE_KEY);
-  const client = createWalletClient({
-    account,
-    chain: baseSepolia,
-    transport: http(),
-  });
+  const client = createWalletClient({ account, chain, transport: http() });
 
   const nav = CURRENT_NAV_USDC;
   const timestamp = BigInt(Math.floor(Date.now() / 1000));
-  const nonce = readNonce();
+  const nonce = readNonce(chainId);
 
   // EIP-712 domain separator (must match NAVOracle constructor)
   const domain = {
     name: "NAVOracle",
     version: "1",
-    chainId: baseSepolia.id,
-    verifyingContract: ORACLE_ADDRESS,
+    chainId,
+    verifyingContract: oracleAddress,
   } as const;
 
   const types = {
@@ -88,28 +103,23 @@ export async function GET() {
     ],
   } as const;
 
-  const message = {
-    vault: VAULT_ADDRESS,
-    nav,
-    timestamp,
-    nonce,
-  };
+  const message = { vault: vaultAddress, nav, timestamp, nonce };
 
   const sig = await client.signTypedData({ domain, types, primaryType: "NAVUpdate", message });
 
   // Persist incremented nonce so server restarts don't allow replay
-  writeNonce(nonce + BigInt(1));
+  writeNonce(chainId, nonce + BigInt(1));
 
   return NextResponse.json({
     nav: toHex(nav),
     timestamp: toHex(timestamp),
     nonce: toHex(nonce),
     sig,
-    // Human-readable for debugging
     _debug: {
+      chainId,
       navFormatted: `$${(Number(nav) / 1e6).toFixed(6)}`,
       auditor: account.address,
-      vaultAddress: VAULT_ADDRESS,
+      vaultAddress,
     },
   });
 }
