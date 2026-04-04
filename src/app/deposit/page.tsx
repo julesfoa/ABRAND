@@ -1,15 +1,33 @@
 'use client'
 
+import { useReadContract } from 'wagmi'
 import { useProtocol } from '@/hooks/useProtocol'
 import { useDepositFlow } from '@/hooks/useDepositFlow'
 import { AmountInput } from '@/components/AmountInput'
 import { TxButton } from '@/components/TxButton'
 import { StepIndicator } from '@/components/StepIndicator'
-import { formatUSDCRaw, parseUSDC } from '@/lib/contracts'
+import {
+  formatUSDCRaw,
+  formatShares,
+  formatNAV,
+  parseUSDC,
+  VAULT_ADDRESS,
+  fundVaultAbi,
+} from '@/lib/contracts'
 
 export default function DepositPage() {
-  const { address, usdcBalance, abusdcBalance, isLoading, refetch } = useProtocol()
+  const { address, usdcBalance, shareBalance, navPerShare, isInvestor, isLoading, refetch } = useProtocol()
   const flow = useDepositFlow()
+
+  // Live share preview: how many shares will I get for this USDC amount?
+  const parsedAmount = parseUSDC(flow.amount)
+  const { data: sharesPreview } = useReadContract({
+    address: VAULT_ADDRESS,
+    abi: fundVaultAbi,
+    functionName: 'convertToShares',
+    args: [parsedAmount],
+    query: { enabled: parsedAmount > 0n && !!VAULT_ADDRESS },
+  })
 
   if (!address) {
     return (
@@ -19,8 +37,19 @@ export default function DepositPage() {
     )
   }
 
+  if (!isLoading && !isInvestor) {
+    return (
+      <PageWrap>
+        <div className="p-4 border border-border rounded bg-surface">
+          <p className="text-sm text-muted">
+            Your wallet is not whitelisted for deposits. Contact the ABRAND admin.
+          </p>
+        </div>
+      </PageWrap>
+    )
+  }
+
   const maxAmount = formatUSDCRaw(usdcBalance)
-  const parsedAmount = parseUSDC(flow.amount)
   const canDeposit = parsedAmount > 0n && parsedAmount <= usdcBalance
   const isDone = flow.state === 'DONE'
 
@@ -40,42 +69,51 @@ export default function DepositPage() {
           {/* Balances */}
           <div className="flex justify-between text-sm">
             <span className="text-muted">
-              USDC balance:{' '}
+              USDC:{' '}
               <span className="font-mono text-text tabular-nums">
                 {isLoading ? '...' : formatUSDCRaw(usdcBalance)}
               </span>
             </span>
             <span className="text-muted">
-              abUSDC:{' '}
+              Shares:{' '}
               <span
                 className={`font-mono tabular-nums transition-colors duration-500
                   ${isDone ? 'text-success' : 'text-text'}`}
               >
-                {isLoading ? '...' : formatUSDCRaw(abusdcBalance)}
+                {isLoading ? '...' : formatShares(shareBalance)}
               </span>
             </span>
           </div>
 
-          {/* Amount */}
+          {/* NAV */}
+          <div className="flex items-center gap-2 text-xs text-muted">
+            <span>Current NAV</span>
+            <span className="font-mono text-text tabular-nums">{formatNAV(navPerShare)}</span>
+            <span>/ share</span>
+          </div>
+
+          {/* Amount input */}
           <AmountInput
-            label="Amount"
+            label="USDC amount"
             value={flow.amount}
             onChange={flow.setAmount}
             max={maxAmount}
             disabled={flow.isPending || isDone}
           />
 
-          {/* Preview */}
-          {flow.amount && parsedAmount > 0n && (
+          {/* Share preview */}
+          {sharesPreview !== undefined && parsedAmount > 0n && (
             <p className="text-sm text-muted">
               You will receive{' '}
-              <span className="font-mono text-text tabular-nums">{flow.amount}</span> abUSDC
+              <span className="font-mono text-text tabular-nums">{formatShares(sharesPreview)}</span>{' '}
+              shares at NAV {formatNAV(navPerShare)}
             </p>
           )}
 
           {/* Trust copy */}
           <p className="text-xs text-muted leading-relaxed">
-            abUSDC represents your pool position. Freely transferable, redeemable by approved hedge funds.
+            Shares are ERC4626 vault tokens representing a proportional claim on the fund. NAV
+            appreciates as the fund generates returns.
           </p>
 
           {/* Step indicator */}
@@ -93,7 +131,7 @@ export default function DepositPage() {
               },
             ]}
           />
-          <p className="text-xs text-muted">Two steps required — standard for ERC-20 tokens.</p>
+          <p className="text-xs text-muted">Two transactions required — standard ERC-20 approval flow.</p>
 
           {/* Error */}
           {flow.error && (
@@ -106,12 +144,11 @@ export default function DepositPage() {
           <output aria-live="polite" role="status" className="text-sm">
             {isDone && (
               <span className="text-success">
-                Deposit confirmed. You now hold {formatUSDCRaw(abusdcBalance)} abUSDC.
+                Deposit confirmed. You now hold {formatShares(shareBalance)} shares.
               </span>
             )}
           </output>
 
-          {/* Button */}
           {isDone ? (
             <button
               type="button"

@@ -4,23 +4,20 @@ import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { ConnectButton } from '@rainbow-me/rainbowkit'
 import { useProtocol } from '@/hooks/useProtocol'
-import { formatUSDC } from '@/lib/contracts'
+import { formatUSDC, formatNAV } from '@/lib/contracts'
 
 export default function Home() {
-  const { address, isHedgeFund, isAdmin, totalLiquidity, isLoading } = useProtocol()
+  const { address, isAdmin, isManager, totalAssets, navPerShare, isLoading } = useProtocol()
   const router = useRouter()
 
-  // Role-based redirect after connect
   useEffect(() => {
     if (!address || isLoading) return
-    if (isAdmin) {
+    if (isAdmin || isManager) {
       router.push('/admin')
-    } else if (isHedgeFund) {
-      router.push('/redeem')
     } else {
       router.push('/deposit')
     }
-  }, [address, isHedgeFund, isAdmin, isLoading, router])
+  }, [address, isAdmin, isManager, isLoading, router])
 
   return (
     <div className="flex flex-col min-h-[calc(100vh-64px)]">
@@ -31,23 +28,20 @@ export default function Home() {
           Institutional liquidity, onchain.
         </p>
 
-        {/* Pool stat */}
-        <div className="mb-12">
-          {totalLiquidity > 0n ? (
-            <div className="flex flex-col items-center gap-1">
-              <span className="text-4xl font-mono tabular-nums font-semibold text-text">
-                {formatUSDC(totalLiquidity)}
-              </span>
-              <span className="text-sm text-muted">USDC in pool</span>
-            </div>
-          ) : (
-            <div className="flex flex-col items-center gap-1">
-              <span className="text-4xl font-mono tabular-nums font-semibold text-muted">
-                $—
-              </span>
-              <span className="text-sm text-muted">USDC in pool</span>
-            </div>
-          )}
+        {/* Stats */}
+        <div className="flex gap-12 mb-12">
+          <div className="flex flex-col items-center gap-1">
+            <span className="text-4xl font-mono tabular-nums font-semibold text-text">
+              {totalAssets > 0n ? formatUSDC(totalAssets) : '$—'}
+            </span>
+            <span className="text-sm text-muted">AUM</span>
+          </div>
+          <div className="flex flex-col items-center gap-1">
+            <span className="text-4xl font-mono tabular-nums font-semibold text-text">
+              {navPerShare > 0n ? formatNAV(navPerShare) : '$—'}
+            </span>
+            <span className="text-sm text-muted">NAV / share</span>
+          </div>
         </div>
 
         <ConnectButton label="Connect Wallet" />
@@ -66,19 +60,19 @@ export default function Home() {
             <Step
               n="1"
               title="Deposit USDC"
-              body="Connect your wallet and deposit any amount. No minimum. No KYC."
+              body="Whitelisted investors deposit USDC and receive ERC4626 vault shares priced at the current NAV."
             />
             <Arrow />
             <Step
               n="2"
-              title="Receive abUSDC"
-              body="You get abUSDC 1:1. Your receipt token — freely transferable."
+              title="NAV appreciates"
+              body="The fund manager deploys capital offchain. NAV is updated onchain as returns come in."
             />
             <Arrow />
             <Step
               n="3"
-              title="Hedge funds redeem"
-              body="Approved funds redeem abUSDC for USDC, then wire to USD via Bridge.xyz."
+              title="Redeem for USDC"
+              body="Request a redemption at the current NAV. The manager fulfills it onchain, then Bridge.xyz wires USD to your bank."
             />
           </div>
         </div>

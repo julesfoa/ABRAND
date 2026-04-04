@@ -3,11 +3,13 @@
 import { useReadContracts } from 'wagmi'
 import { useAccount } from 'wagmi'
 import {
-  POOL_ADDRESS,
+  VAULT_ADDRESS,
   USDC_ADDRESS,
-  ABUSDC_ADDRESS,
   ADMIN_ADDRESS,
-  poolAbi,
+  INVESTOR_ROLE,
+  NAV_UPDATER_ROLE,
+  DEFAULT_ADMIN_ROLE,
+  fundVaultAbi,
   erc20Abi,
 } from '@/lib/contracts'
 
@@ -16,34 +18,68 @@ export function useProtocol() {
 
   const { data, isLoading, refetch } = useReadContracts({
     contracts: [
-      { address: POOL_ADDRESS, abi: poolAbi, functionName: 'totalLiquidity' },
-      { address: POOL_ADDRESS, abi: poolAbi, functionName: 'isHedgeFund', args: [address!] },
+      // 0: total USDC in vault
+      { address: VAULT_ADDRESS, abi: fundVaultAbi, functionName: 'totalAssets' },
+      // 1: current NAV per share (in USDC units, 1e6 = $1.00)
+      { address: VAULT_ADDRESS, abi: fundVaultAbi, functionName: 'navPerShare' },
+      // 2: caller's vault share balance
+      { address: VAULT_ADDRESS, abi: fundVaultAbi, functionName: 'balanceOf', args: [address!] },
+      // 3: caller's USDC balance
       { address: USDC_ADDRESS, abi: erc20Abi, functionName: 'balanceOf', args: [address!] },
-      { address: ABUSDC_ADDRESS, abi: erc20Abi, functionName: 'balanceOf', args: [address!] },
+      // 4: is investor (can deposit)
+      { address: VAULT_ADDRESS, abi: fundVaultAbi, functionName: 'hasRole', args: [INVESTOR_ROLE, address!] },
+      // 5: is manager (can update NAV + fulfill redemptions)
+      { address: VAULT_ADDRESS, abi: fundVaultAbi, functionName: 'hasRole', args: [NAV_UPDATER_ROLE, address!] },
+      // 6: is default admin (can grant/revoke roles)
+      { address: VAULT_ADDRESS, abi: fundVaultAbi, functionName: 'hasRole', args: [DEFAULT_ADMIN_ROLE, address!] },
+      // 7: vault paused state
+      { address: VAULT_ADDRESS, abi: fundVaultAbi, functionName: 'paused' },
+      // 8: pending redemption request for caller
+      { address: VAULT_ADDRESS, abi: fundVaultAbi, functionName: 'redemptionRequests', args: [address!] },
     ],
     query: {
-      enabled: !!address && !!POOL_ADDRESS,
+      enabled: !!address && !!VAULT_ADDRESS,
       refetchInterval: 15_000,
     },
   })
 
-  const totalLiquidity = data?.[0]?.result ?? 0n
-  const isHedgeFund = data?.[1]?.result ?? false
-  const usdcBalance = data?.[2]?.result ?? 0n
-  const abusdcBalance = data?.[3]?.result ?? 0n
+  const totalAssets = data?.[0]?.result ?? 0n
+  const navPerShare = data?.[1]?.result ?? 1_000_000n // default $1.00
+  const shareBalance = data?.[2]?.result ?? 0n
+  const usdcBalance = data?.[3]?.result ?? 0n
+  const isInvestor = data?.[4]?.result ?? false
+  const isManager = data?.[5]?.result ?? false
+  const isDefaultAdmin = data?.[6]?.result ?? false
+  const isPaused = data?.[7]?.result ?? false
 
+  const pendingRedemption = data?.[8]?.result as
+    | readonly [bigint, bigint, bigint]
+    | undefined
+
+  const pendingShares = pendingRedemption?.[0] ?? 0n
+  const pendingNavAtRequest = pendingRedemption?.[1] ?? 0n
+  const pendingRequestedAt = pendingRedemption?.[2] ?? 0n
+  const hasPendingRedemption = pendingShares > 0n
+
+  // Admin = default admin role OR address matches NEXT_PUBLIC_ADMIN_ADDRESS
   const isAdmin =
-    !!address &&
-    !!ADMIN_ADDRESS &&
-    address.toLowerCase() === ADMIN_ADDRESS.toLowerCase()
+    isDefaultAdmin ||
+    (!!address && !!ADMIN_ADDRESS && address.toLowerCase() === ADMIN_ADDRESS.toLowerCase())
 
   return {
     address,
-    totalLiquidity,
-    isHedgeFund,
+    totalAssets,
+    navPerShare,
+    shareBalance,
     usdcBalance,
-    abusdcBalance,
+    isInvestor,
+    isManager,
     isAdmin,
+    isPaused,
+    hasPendingRedemption,
+    pendingShares,
+    pendingNavAtRequest,
+    pendingRequestedAt,
     isLoading: isLoading && !!address,
     refetch,
   }

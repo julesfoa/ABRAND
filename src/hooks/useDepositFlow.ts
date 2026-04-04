@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import { useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
-import { POOL_ADDRESS, USDC_ADDRESS, erc20Abi, poolAbi, parseUSDC } from '@/lib/contracts'
+import { useAccount } from 'wagmi'
+import { VAULT_ADDRESS, USDC_ADDRESS, erc20Abi, fundVaultAbi, parseUSDC } from '@/lib/contracts'
 
 export type DepositState =
   | 'IDLE'
@@ -14,6 +15,7 @@ export type DepositState =
   | 'DEPOSIT_FAILED'
 
 export function useDepositFlow() {
+  const { address } = useAccount()
   const [state, setState] = useState<DepositState>('IDLE')
   const [error, setError] = useState<string | null>(null)
   const [amount, setAmount] = useState('')
@@ -38,31 +40,28 @@ export function useDepositFlow() {
   const { isSuccess: depositConfirmed, isError: depositReceiptError } =
     useWaitForTransactionReceipt({ hash: depositTxHash })
 
-  // approve submitted
   useEffect(() => {
     if (approveTxHash) setState('APPROVING')
   }, [approveTxHash])
 
-  // approve confirmed → trigger deposit
+  // approve confirmed → trigger ERC4626 deposit(assets, receiver)
   useEffect(() => {
-    if (!approveConfirmed) return
+    if (!approveConfirmed || !address) return
     setState('APPROVE_CONFIRMED')
     const parsed = parseUSDC(amount)
     writeDeposit({
-      address: POOL_ADDRESS,
-      abi: poolAbi,
+      address: VAULT_ADDRESS,
+      abi: fundVaultAbi,
       functionName: 'deposit',
-      args: [parsed],
+      args: [parsed, address],
     })
     setState('DEPOSITING')
   }, [approveConfirmed]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // deposit confirmed
   useEffect(() => {
     if (depositConfirmed) setState('DONE')
   }, [depositConfirmed])
 
-  // errors
   useEffect(() => {
     if (approveWriteError || approveReceiptError) {
       setState('APPROVE_FAILED')
@@ -88,7 +87,7 @@ export function useDepositFlow() {
       address: USDC_ADDRESS,
       abi: erc20Abi,
       functionName: 'approve',
-      args: [POOL_ADDRESS, parsed],
+      args: [VAULT_ADDRESS, parsed],
     })
   }
 

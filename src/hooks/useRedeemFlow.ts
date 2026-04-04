@@ -1,0 +1,115 @@
+'use client'
+
+import { useEffect, useState } from 'react'
+import { useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
+import { VAULT_ADDRESS, fundVaultAbi, parseShares } from '@/lib/contracts'
+
+export type RedeemState =
+  | 'IDLE'
+  | 'REQUESTING'      // tx submitted
+  | 'PENDING'         // tx confirmed, waiting for manager to fulfill
+  | 'CANCELLING'
+  | 'CANCELLED'
+  | 'REQUEST_FAILED'
+
+export function useRedeemFlow() {
+  const [state, setState] = useState<RedeemState>('IDLE')
+  const [error, setError] = useState<string | null>(null)
+  const [amount, setAmount] = useState('')
+
+  const {
+    writeContract: writeRequest,
+    data: requestTxHash,
+    error: requestWriteError,
+    reset: resetRequest,
+  } = useWriteContract()
+
+  const {
+    writeContract: writeCancel,
+    data: cancelTxHash,
+    error: cancelWriteError,
+    reset: resetCancel,
+  } = useWriteContract()
+
+  const { isSuccess: requestConfirmed, isError: requestReceiptError } =
+    useWaitForTransactionReceipt({ hash: requestTxHash })
+
+  const { isSuccess: cancelConfirmed, isError: cancelReceiptError } =
+    useWaitForTransactionReceipt({ hash: cancelTxHash })
+
+  useEffect(() => {
+    if (requestTxHash) setState('REQUESTING')
+  }, [requestTxHash])
+
+  useEffect(() => {
+    if (requestConfirmed) setState('PENDING')
+  }, [requestConfirmed])
+
+  useEffect(() => {
+    if (cancelTxHash) setState('CANCELLING')
+  }, [cancelTxHash])
+
+  useEffect(() => {
+    if (cancelConfirmed) setState('CANCELLED')
+  }, [cancelConfirmed])
+
+  useEffect(() => {
+    if (requestWriteError || requestReceiptError) {
+      setState('REQUEST_FAILED')
+      setError(requestWriteError?.message ?? 'Request failed')
+    }
+  }, [requestWriteError, requestReceiptError])
+
+  useEffect(() => {
+    if (cancelWriteError || cancelReceiptError) {
+      setError(cancelWriteError?.message ?? 'Cancel failed')
+    }
+  }, [cancelWriteError, cancelReceiptError])
+
+  function startRequest() {
+    const parsed = parseShares(amount)
+    if (parsed === 0n) return
+    setError(null)
+    resetRequest()
+    setState('REQUESTING')
+    writeRequest({
+      address: VAULT_ADDRESS,
+      abi: fundVaultAbi,
+      functionName: 'requestRedeem',
+      args: [parsed],
+    })
+  }
+
+  function cancelRequest() {
+    setError(null)
+    resetCancel()
+    writeCancel({
+      address: VAULT_ADDRESS,
+      abi: fundVaultAbi,
+      functionName: 'cancelRedemption',
+    })
+  }
+
+  function reset() {
+    setState('IDLE')
+    setError(null)
+    setAmount('')
+    resetRequest()
+    resetCancel()
+  }
+
+  const isPending = state === 'REQUESTING' || state === 'CANCELLING'
+  const isQueued = state === 'PENDING'
+
+  return {
+    state,
+    error,
+    amount,
+    setAmount,
+    startRequest,
+    cancelRequest,
+    reset,
+    isPending,
+    isQueued,
+  }
+}
