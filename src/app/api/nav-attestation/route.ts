@@ -22,7 +22,7 @@ import fs from "fs";
 import path from "path";
 import { privateKeyToAccount } from "viem/accounts";
 import { baseSepolia } from "viem/chains";
-import { arcTestnet } from "@/lib/wagmi";
+import { arcTestnet } from "@/lib/chains";
 import { BASE_SEPOLIA_ID, ARC_TESTNET_ID } from "@/lib/contracts";
 
 const AUDITOR_PRIVATE_KEY = process.env.AUDITOR_PRIVATE_KEY as `0x${string}`;

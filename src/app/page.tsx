@@ -35,28 +35,21 @@ export default function Home() {
           HERO
       ══════════════════════════════════════════════════════════════════════ */}
       <section
-        className="relative min-h-[min(80vh,720px)] flex items-center overflow-hidden"
+        className="relative min-h-[min(80vh,720px)] flex items-center overflow-hidden scanlines red-rule"
         style={{
-          background: 'radial-gradient(ellipse 80% 60% at 60% 40%, rgba(220,38,38,0.07) 0%, transparent 70%), #0A0A0A',
+          background: 'radial-gradient(ellipse 60% 50% at 65% 35%, rgba(220,38,38,0.08) 0%, transparent 60%), radial-gradient(ellipse 40% 60% at 20% 80%, rgba(220,38,38,0.03) 0%, transparent 50%), #0A0A0A',
         }}
       >
-        {/* Grid background */}
+        {/* Grid background — offset for depth */}
         <div
           className="absolute inset-0 pointer-events-none"
           style={{
             backgroundImage:
-              'linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px)',
-            backgroundSize: '60px 60px',
-          }}
-        />
-
-        {/* Red bottom-edge glow */}
-        <div
-          className="absolute bottom-0 left-1/2 -translate-x-1/2 pointer-events-none"
-          style={{
-            width: '600px',
-            height: '1px',
-            background: 'linear-gradient(90deg, transparent, rgba(220,38,38,0.6), transparent)',
+              'linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px)',
+            backgroundSize: '48px 48px',
+            backgroundPosition: '24px 24px',
+            maskImage: 'radial-gradient(ellipse 70% 70% at 60% 40%, black, transparent)',
+            WebkitMaskImage: 'radial-gradient(ellipse 70% 70% at 60% 40%, black, transparent)',
           }}
         />
 
@@ -102,7 +95,7 @@ export default function Home() {
             <div className="flex items-center gap-4 animate-fade-up-d3">
               <button
                 onClick={() => fundsRef.current?.scrollIntoView({ behavior: 'smooth' })}
-                className="px-6 py-3 bg-accent text-white text-sm font-semibold rounded hover:bg-red-700 transition-colors"
+                className="px-6 py-3 bg-accent text-white text-sm font-semibold rounded hover:bg-red-700 transition-all btn-glow"
               >
                 Browse Funds
               </button>
@@ -137,11 +130,7 @@ export default function Home() {
 
               {/* Card */}
               <div
-                className="relative rounded p-6 flex flex-col gap-5 w-80 animate-float"
-                style={{
-                  background: '#111111',
-                  border: '1px solid rgba(220,38,38,0.3)',
-                }}
+                className="relative rounded p-6 flex flex-col gap-5 w-80 animate-float hero-card"
               >
                 {/* Card header */}
                 <div className="flex items-start justify-between">
@@ -227,7 +216,12 @@ export default function Home() {
               {/* Floating stat pill */}
               <div
                 className="absolute -top-4 -right-4 px-3 py-2 rounded text-xs font-mono animate-float-d1"
-                style={{ background: '#1a1a1a', border: '1px solid #333' }}
+                style={{
+                  background: 'rgba(17,17,17,0.9)',
+                  backdropFilter: 'blur(12px)',
+                  border: '1px solid rgba(255,255,255,0.06)',
+                  boxShadow: '0 4px 16px rgba(0,0,0,0.5)',
+                }}
               >
                 <span className="text-muted">Min ticket </span>
                 <span className="text-success font-semibold">$0</span>
@@ -236,7 +230,12 @@ export default function Home() {
               {/* Floating bottom pill */}
               <div
                 className="absolute -bottom-4 -left-4 px-3 py-2 rounded text-xs font-mono animate-float-d2"
-                style={{ background: '#1a1a1a', border: '1px solid #333' }}
+                style={{
+                  background: 'rgba(17,17,17,0.9)',
+                  backdropFilter: 'blur(12px)',
+                  border: '1px solid rgba(255,255,255,0.06)',
+                  boxShadow: '0 4px 16px rgba(0,0,0,0.5)',
+                }}
               >
                 <span className="text-muted">Lockup </span>
                 <span className="text-text font-semibold">None</span>
@@ -251,7 +250,7 @@ export default function Home() {
           STATS BAR
       ══════════════════════════════════════════════════════════════════════ */}
       <section className="border-y border-border bg-surface">
-        <div className="max-w-6xl mx-auto px-6 py-6 grid grid-cols-2 md:grid-cols-4 gap-6">
+        <div className="max-w-6xl mx-auto px-6 py-8 grid grid-cols-2 md:grid-cols-4 gap-6 md:divide-x md:divide-border">
           <Stat label="Live AUM" value={liveAum} sub="across active funds" />
           <Stat label="Best return" value={`+${bestFund.metrics.inceptionReturn}%`} sub="since inception" accent />
           <Stat label="Highest Sharpe" value={highestSharpe.metrics.sharpe.toFixed(2)} sub={highestSharpe.name} />
@@ -337,7 +336,7 @@ export default function Home() {
       {/* ══════════════════════════════════════════════════════════════════════
           HOW IT WORKS
       ══════════════════════════════════════════════════════════════════════ */}
-      <section id="how-it-works" className="border-t border-border" style={{ background: '#0D0D0D' }}>
+      <section id="how-it-works" className="relative border-t border-border red-rule" style={{ background: '#0D0D0D' }}>
         <div className="max-w-6xl mx-auto px-6 py-20 flex flex-col gap-12">
 
           <div className="flex flex-col gap-2">
@@ -365,7 +364,7 @@ export default function Home() {
               },
             ].map(({ n, title, body }, i) => (
               <div key={n} className="flex flex-col gap-4 border-t-2 border-border pt-6 pr-8 pb-6 md:border-t-0 md:border-l-2 md:pl-8 md:pr-0 first:border-l-0 first:pl-0">
-                <span className="text-5xl font-bold font-mono tabular-nums text-accent leading-none">{n}</span>
+                <span className="text-5xl font-bold font-mono tabular-nums text-accent leading-none" style={{ textShadow: '0 0 30px rgba(220,38,38,0.2)' }}>{n}</span>
                 <div className="flex flex-col gap-2">
                   <h3 className="text-text font-semibold">{title}</h3>
                   <p className="text-muted text-sm leading-relaxed">{body}</p>
@@ -413,7 +412,7 @@ export default function Home() {
                   <tr key={feature} className="border-b border-border hover:bg-surface transition-colors">
                     <td className="py-4 text-muted">{feature}</td>
                     <td className="py-4 text-center text-muted font-mono">{traditional}</td>
-                    <td className="py-4 text-center font-mono font-semibold text-accent">{abrand}</td>
+                    <td className="py-4 text-center font-mono font-semibold text-accent versus-win">{abrand}</td>
                   </tr>
                 ))}
               </tbody>
@@ -425,24 +424,79 @@ export default function Home() {
       {/* ══════════════════════════════════════════════════════════════════════
           BUILT ON
       ══════════════════════════════════════════════════════════════════════ */}
-      <section className="border-t border-border bg-surface">
-        <div className="max-w-6xl mx-auto px-6 py-12">
-          <p className="text-xs font-mono uppercase tracking-wider text-muted text-center mb-8">
-            Infrastructure
+      <section className="relative border-t border-border overflow-hidden" style={{ background: '#080808' }}>
+        <div className="max-w-6xl mx-auto px-6 py-16">
+          <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-muted text-center mb-12">
+            Built on
           </p>
-          <div className="flex flex-wrap items-center justify-center gap-10">
-            {[
-              { name: 'Base', sub: 'Settlement Layer' },
-              { name: 'Chainlink', sub: 'NAV Oracle' },
-              { name: 'Bridge.xyz', sub: 'USD Off-ramp' },
-              { name: 'ERC-4626', sub: 'Vault Standard' },
-              { name: 'OpenZeppelin', sub: 'Security' },
-            ].map(({ name, sub }) => (
-              <div key={name} className="flex flex-col items-center gap-1 opacity-70 hover:opacity-100 transition-opacity">
-                <span className="text-text font-semibold text-sm">{name}</span>
-                <span className="text-muted text-xs font-mono">{sub}</span>
+          <div className="flex flex-wrap items-center justify-center gap-x-16 gap-y-10">
+            {/* Arc */}
+            <a href="https://arc.network" target="_blank" rel="noopener noreferrer" className="group flex flex-col items-center gap-3 opacity-40 hover:opacity-100 transition-all duration-300">
+              <svg width="40" height="40" viewBox="0 0 40 40" fill="none" className="transition-transform duration-300 group-hover:scale-110">
+                <path d="M20 4L34 12V28L20 36L6 28V12L20 4Z" stroke="currentColor" strokeWidth="1.5" className="text-muted group-hover:text-text transition-colors" />
+                <path d="M20 12L28 16.5V25.5L20 30L12 25.5V16.5L20 12Z" fill="currentColor" className="text-muted group-hover:text-accent transition-colors" />
+              </svg>
+              <div className="flex flex-col items-center gap-0.5">
+                <span className="text-sm font-semibold tracking-wide text-text">Arc</span>
+                <span className="text-[10px] font-mono text-muted">Settlement Layer</span>
               </div>
-            ))}
+            </a>
+
+            {/* Chainlink */}
+            <a href="https://chain.link" target="_blank" rel="noopener noreferrer" className="group flex flex-col items-center gap-3 opacity-40 hover:opacity-100 transition-all duration-300">
+              <svg width="40" height="40" viewBox="0 0 40 40" fill="none" className="transition-transform duration-300 group-hover:scale-110">
+                <path d="M20 4L33 12V28L20 36L7 28V12L20 4Z" stroke="currentColor" strokeWidth="1.5" className="text-muted group-hover:text-[#375BD2] transition-colors" />
+                <path d="M20 12L27 16V24L20 28L13 24V16L20 12Z" stroke="currentColor" strokeWidth="1.5" className="text-muted group-hover:text-[#375BD2] transition-colors" />
+              </svg>
+              <div className="flex flex-col items-center gap-0.5">
+                <span className="text-sm font-semibold tracking-wide text-text">Chainlink</span>
+                <span className="text-[10px] font-mono text-muted">NAV Oracle</span>
+              </div>
+            </a>
+
+            {/* Hedera */}
+            <a href="https://hedera.com" target="_blank" rel="noopener noreferrer" className="group flex flex-col items-center gap-3 opacity-40 hover:opacity-100 transition-all duration-300">
+              <svg width="40" height="40" viewBox="0 0 40 40" fill="none" className="transition-transform duration-300 group-hover:scale-110">
+                <rect x="8" y="8" width="24" height="24" rx="4" stroke="currentColor" strokeWidth="1.5" className="text-muted group-hover:text-text transition-colors" />
+                <path d="M14 14V26M26 14V26M14 20H26" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="text-muted group-hover:text-text transition-colors" />
+              </svg>
+              <div className="flex flex-col items-center gap-0.5">
+                <span className="text-sm font-semibold tracking-wide text-text">Hedera</span>
+                <span className="text-[10px] font-mono text-muted">Consensus</span>
+              </div>
+            </a>
+
+            {/* Bridge.xyz */}
+            <div className="group flex flex-col items-center gap-3 opacity-40 hover:opacity-100 transition-all duration-300">
+              <svg width="40" height="40" viewBox="0 0 40 40" fill="none" className="transition-transform duration-300 group-hover:scale-110">
+                <path d="M6 26C6 26 13 18 20 18C27 18 34 26 34 26" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" className="text-muted group-hover:text-success transition-colors" />
+                <circle cx="10" cy="14" r="3" stroke="currentColor" strokeWidth="1.5" className="text-muted group-hover:text-success transition-colors" />
+                <circle cx="30" cy="14" r="3" stroke="currentColor" strokeWidth="1.5" className="text-muted group-hover:text-success transition-colors" />
+                <line x1="10" y1="17" x2="10" y2="23" stroke="currentColor" strokeWidth="1.5" className="text-muted group-hover:text-success transition-colors" />
+                <line x1="30" y1="17" x2="30" y2="23" stroke="currentColor" strokeWidth="1.5" className="text-muted group-hover:text-success transition-colors" />
+              </svg>
+              <div className="flex flex-col items-center gap-0.5">
+                <span className="text-sm font-semibold tracking-wide text-text">Bridge.xyz</span>
+                <span className="text-[10px] font-mono text-muted">USD Off-ramp</span>
+              </div>
+            </div>
+
+            {/* ERC-4626 */}
+            <div className="group flex flex-col items-center gap-3 opacity-40 hover:opacity-100 transition-all duration-300">
+              <svg width="40" height="40" viewBox="0 0 40 40" fill="none" className="transition-transform duration-300 group-hover:scale-110">
+                <path d="M20 4L36 20L20 36L4 20L20 4Z" stroke="currentColor" strokeWidth="1.5" className="text-muted group-hover:text-[#627EEA] transition-colors" />
+                <path d="M20 12L28 20L20 28L12 20L20 12Z" stroke="currentColor" strokeWidth="1" className="text-muted group-hover:text-[#627EEA] transition-colors" opacity="0.5" />
+              </svg>
+              <div className="flex flex-col items-center gap-0.5">
+                <span className="text-sm font-semibold tracking-wide text-text">ERC-4626</span>
+                <span className="text-[10px] font-mono text-muted">Vault Standard</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Separator line */}
+          <div className="mt-14 flex justify-center">
+            <div className="h-px w-32" style={{ background: 'linear-gradient(90deg, transparent, rgba(220,38,38,0.3), transparent)' }} />
           </div>
         </div>
       </section>
@@ -451,16 +505,16 @@ export default function Home() {
           FINAL CTA
       ══════════════════════════════════════════════════════════════════════ */}
       <section
-        className="relative border-t border-border overflow-hidden"
+        className="relative border-t border-border overflow-hidden scanlines"
         style={{
-          background: 'radial-gradient(ellipse 70% 80% at 50% 100%, rgba(220,38,38,0.1) 0%, transparent 70%), #0A0A0A',
+          background: 'radial-gradient(ellipse 50% 70% at 50% 90%, rgba(220,38,38,0.12) 0%, transparent 60%), #0A0A0A',
         }}
       >
-        <div className="max-w-6xl mx-auto px-6 py-24 flex flex-col items-center gap-8 text-center">
+        <div className="max-w-6xl mx-auto px-6 py-28 flex flex-col items-center gap-8 text-center">
           <h2 className="text-5xl font-bold text-text tracking-tight leading-tight max-w-xl">
             Stop watching hedge funds win.
             <br />
-            <span className="text-accent">Start participating.</span>
+            <span className="text-accent" style={{ textShadow: '0 0 40px rgba(220,38,38,0.3)' }}>Start participating.</span>
           </h2>
           <p className="text-muted text-lg max-w-md leading-relaxed">
             The same strategies used by the world's best managers.
@@ -469,7 +523,7 @@ export default function Home() {
           <div className="flex items-center gap-4">
             <button
               onClick={() => fundsRef.current?.scrollIntoView({ behavior: 'smooth' })}
-              className="px-8 py-3 bg-accent text-white font-semibold rounded hover:bg-red-700 transition-colors"
+              className="px-8 py-3 bg-accent text-white font-semibold rounded hover:bg-red-700 transition-all btn-glow"
             >
               Browse Funds
             </button>
@@ -504,12 +558,12 @@ export default function Home() {
 
 function Stat({ label, value, sub, accent }: { label: string; value: string; sub?: string; accent?: boolean }) {
   return (
-    <div className="flex flex-col gap-1">
-      <span className="text-xs uppercase tracking-wider text-muted font-mono">{label}</span>
-      <span className={`text-3xl font-bold font-mono tabular-nums ${accent ? 'text-accent' : 'text-text'}`}>
+    <div className="flex flex-col gap-1 md:pl-6 first:pl-0">
+      <span className="text-[10px] uppercase tracking-[0.15em] text-muted font-mono">{label}</span>
+      <span className={`text-2xl font-bold font-mono tabular-nums ${accent ? 'text-accent stat-value' : 'text-text'}`}>
         {value}
       </span>
-      {sub && <span className="text-xs text-muted">{sub}</span>}
+      {sub && <span className="text-[11px] text-muted">{sub}</span>}
     </div>
   )
 }
@@ -527,7 +581,7 @@ function FundRow({ id, name, strategy, aum, ytd, ytdPositive, sharpe, maxDrawdow
   const sparkPath = SPARKLINES[id]
 
   return (
-    <tr className={`border-b border-border transition-colors duration-100 ${isActive ? 'group hover:bg-surface cursor-pointer' : 'opacity-40'}`}>
+    <tr className={`border-b border-border transition-all duration-150 ${isActive ? 'group hover:bg-surface/80 cursor-pointer fund-row-active' : 'opacity-30'}`}>
       <td className="py-4 pr-6">
         {isActive ? (
           <Link href={`/funds/${id}`} className="font-semibold text-text group-hover:text-accent transition-colors">

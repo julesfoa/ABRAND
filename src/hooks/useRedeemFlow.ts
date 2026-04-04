@@ -12,6 +12,14 @@ export type RedeemState =
   | 'CANCELLED'
   | 'REQUEST_FAILED'
 
+// Extract the human-readable revert reason from a wagmi error string
+function cleanError(msg: string | undefined): string | null {
+  if (!msg) return null
+  const match = msg.match(/Error:\s*(FundVault:[^\\n\n]+)/)
+  if (match) return match[1].trim()
+  return msg.split('\n')[0].slice(0, 120)
+}
+
 export function useRedeemFlow() {
   const { vaultAddress } = useContractAddresses()
   const [state, setState] = useState<RedeemState>('IDLE')
@@ -57,13 +65,13 @@ export function useRedeemFlow() {
   useEffect(() => {
     if (requestWriteError || requestReceiptError) {
       setState('REQUEST_FAILED')
-      setError(requestWriteError?.message ?? 'Request failed')
+      setError(cleanError(requestWriteError?.message) ?? 'Request failed')
     }
   }, [requestWriteError, requestReceiptError])
 
   useEffect(() => {
     if (cancelWriteError || cancelReceiptError) {
-      setError(cancelWriteError?.message ?? 'Cancel failed')
+      setError(cleanError(cancelWriteError?.message) ?? 'Cancel failed')
     }
   }, [cancelWriteError, cancelReceiptError])
 

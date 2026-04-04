@@ -15,7 +15,7 @@ export function TxButton({ onClick, disabled, isPending, children }: TxButtonPro
       disabled={disabled || isPending}
       aria-busy={isPending}
       className="w-full min-h-[44px] px-4 py-3 bg-accent text-white text-sm font-medium rounded
-        hover:bg-[#1e63b5] transition-colors
+        hover:bg-red-700 transition-colors
         disabled:opacity-50 disabled:cursor-not-allowed
         focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 focus:ring-offset-bg"
     >

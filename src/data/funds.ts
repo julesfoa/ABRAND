@@ -31,6 +31,25 @@ export interface Fund {
 }
 
 // ─── ABRAND Fund I ────────────────────────────────────────────────────────────
+const abrandMonthly2026: MonthlyReturn[] = [
+  { month: 1,  ret:  2.4 },
+  { month: 2,  ret:  1.1 },
+  { month: 3,  ret: -0.3 },
+]
+const abrandMonthly2025: MonthlyReturn[] = [
+  { month: 1,  ret:  1.6 },
+  { month: 2,  ret:  0.7 },
+  { month: 3,  ret:  1.3 },
+  { month: 4,  ret: -0.5 },
+  { month: 5,  ret:  0.9 },
+  { month: 6,  ret:  1.8 },
+  { month: 7,  ret: -0.2 },
+  { month: 8,  ret:  1.4 },
+  { month: 9,  ret:  0.6 },
+  { month: 10, ret: -0.7 },
+  { month: 11, ret:  2.1 },
+  { month: 12, ret:  1.5 },
+]
 const abrandMonthly2024: MonthlyReturn[] = [
   { month: 1,  ret:  1.8 },
   { month: 2,  ret:  0.9 },
@@ -89,6 +108,25 @@ const abrandMonthly2021: MonthlyReturn[] = [
 ]
 
 // ─── Apex Capital ─────────────────────────────────────────────────────────────
+const apexMonthly2026: MonthlyReturn[] = [
+  { month: 1,  ret:  4.8 },
+  { month: 2,  ret:  2.3 },
+  { month: 3,  ret: -1.1 },
+]
+const apexMonthly2025: MonthlyReturn[] = [
+  { month: 1,  ret:  3.6 },
+  { month: 2,  ret:  1.9 },
+  { month: 3,  ret:  2.4 },
+  { month: 4,  ret: -1.8 },
+  { month: 5,  ret:  3.2 },
+  { month: 6,  ret:  1.1 },
+  { month: 7,  ret: -0.7 },
+  { month: 8,  ret:  2.9 },
+  { month: 9,  ret:  1.6 },
+  { month: 10, ret: -0.4 },
+  { month: 11, ret:  4.1 },
+  { month: 12, ret:  3.3 },
+]
 const apexMonthly2024: MonthlyReturn[] = [
   { month: 1,  ret:  3.2 },
   { month: 2,  ret:  2.1 },
@@ -133,6 +171,25 @@ const apexMonthly2022: MonthlyReturn[] = [
 ]
 
 // ─── Fortress Fund III ────────────────────────────────────────────────────────
+const fortressMonthly2026: MonthlyReturn[] = [
+  { month: 1,  ret:  0.9 },
+  { month: 2,  ret:  0.7 },
+  { month: 3,  ret:  0.5 },
+]
+const fortressMonthly2025: MonthlyReturn[] = [
+  { month: 1,  ret:  0.8 },
+  { month: 2,  ret:  0.6 },
+  { month: 3,  ret:  0.9 },
+  { month: 4,  ret: -0.1 },
+  { month: 5,  ret:  0.7 },
+  { month: 6,  ret:  0.8 },
+  { month: 7,  ret:  0.5 },
+  { month: 8,  ret:  0.9 },
+  { month: 9,  ret:  0.6 },
+  { month: 10, ret:  0.4 },
+  { month: 11, ret:  1.0 },
+  { month: 12, ret:  0.7 },
+]
 const fortressMonthly2024: MonthlyReturn[] = [
   { month: 1,  ret:  0.8 },
   { month: 2,  ret:  0.6 },
@@ -182,7 +239,7 @@ export const funds: Fund[] = [
     name: 'ABRAND Fund I',
     strategy: 'Long/Short Equity',
     aum: '$1.2M',
-    ytd: '+4.2%',
+    ytd: '+3.2%',
     ytdPositive: true,
     isActive: true,
     metrics: {
@@ -190,9 +247,11 @@ export const funds: Fund[] = [
       maxDrawdown: -4.2,
       volatility: 8.3,
       inceptionDate: 'Jan 2021',
-      inceptionReturn: 48.7,
+      inceptionReturn: 68.4,
     },
     annualReturns: [
+      { year: 2026, ret: 3.2,  monthly: abrandMonthly2026 },
+      { year: 2025, ret: 10.5, monthly: abrandMonthly2025 },
       { year: 2024, ret: 4.2,  monthly: abrandMonthly2024 },
       { year: 2023, ret: 12.1, monthly: abrandMonthly2023 },
       { year: 2022, ret: 5.8,  monthly: abrandMonthly2022 },
@@ -209,7 +268,7 @@ export const funds: Fund[] = [
     name: 'Apex Capital',
     strategy: 'Quant Macro',
     aum: '$890M',
-    ytd: '+22.1%',
+    ytd: '+6.0%',
     ytdPositive: true,
     isActive: false,
     metrics: {
@@ -217,9 +276,11 @@ export const funds: Fund[] = [
       maxDrawdown: -8.6,
       volatility: 14.7,
       inceptionDate: 'Mar 2019',
-      inceptionReturn: 142.3,
+      inceptionReturn: 198.6,
     },
     annualReturns: [
+      { year: 2026, ret: 6.0,  monthly: apexMonthly2026 },
+      { year: 2025, ret: 21.2, monthly: apexMonthly2025 },
       { year: 2024, ret: 22.1, monthly: apexMonthly2024 },
       { year: 2023, ret: 28.4, monthly: apexMonthly2023 },
       { year: 2022, ret: 14.2, monthly: apexMonthly2022 },
@@ -234,7 +295,7 @@ export const funds: Fund[] = [
     name: 'Fortress Fund III',
     strategy: 'Credit Arbitrage',
     aum: '$340M',
-    ytd: '+8.7%',
+    ytd: '+2.1%',
     ytdPositive: true,
     isActive: false,
     metrics: {
@@ -242,12 +303,14 @@ export const funds: Fund[] = [
       maxDrawdown: -1.8,
       volatility: 3.2,
       inceptionDate: 'Jun 2020',
-      inceptionReturn: 31.4,
+      inceptionReturn: 44.8,
     },
     annualReturns: [
-      { year: 2024, ret: 8.7, monthly: fortressMonthly2024 },
-      { year: 2023, ret: 7.2, monthly: fortressMonthly2023 },
-      { year: 2022, ret: 4.1, monthly: fortressMonthly2022 },
+      { year: 2026, ret: 2.1,  monthly: fortressMonthly2026 },
+      { year: 2025, ret: 7.8,  monthly: fortressMonthly2025 },
+      { year: 2024, ret: 8.7,  monthly: fortressMonthly2024 },
+      { year: 2023, ret: 7.2,  monthly: fortressMonthly2023 },
+      { year: 2022, ret: 4.1,  monthly: fortressMonthly2022 },
     ],
     description: [
       'Fortress Fund III exploits pricing inefficiencies in investment-grade and high-yield credit markets, focusing on basis trades between cash bonds and CDS. The fund targets low-volatility absolute returns with limited market directionality.',

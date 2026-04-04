@@ -36,6 +36,10 @@ export function useProtocol() {
       { address: vaultAddress, abi: fundVaultAbi, functionName: 'paused' },
       // 8: pending redemption request for caller
       { address: vaultAddress, abi: fundVaultAbi, functionName: 'redemptionRequests', args: [address!] },
+      // 9: total share supply (needed to compute max exit cap)
+      { address: vaultAddress, abi: fundVaultAbi, functionName: 'totalSupply' },
+      // 10: max exit cap in basis points (default 1000 = 10%)
+      { address: vaultAddress, abi: fundVaultAbi, functionName: 'maxExitBps' },
     ],
     query: {
       enabled: !!address && !!vaultAddress,
@@ -61,6 +65,11 @@ export function useProtocol() {
   const pendingRequestedAt = pendingRedemption?.[2] ?? 0n
   const hasPendingRedemption = pendingShares > 0n
 
+  const totalSupply  = (data?.[9]?.result as bigint | undefined) ?? 0n
+  const maxExitBps   = (data?.[10]?.result as bigint | undefined) ?? 1000n
+  // Max shares an investor can request in a single exit (10% of supply by default)
+  const maxExitShares = totalSupply > 0n ? (totalSupply * maxExitBps) / 10000n : 0n
+
   // Admin = default admin role OR address matches NEXT_PUBLIC_ADMIN_ADDRESS
   const isAdmin =
     isDefaultAdmin ||
@@ -80,6 +89,9 @@ export function useProtocol() {
     pendingShares,
     pendingNavAtRequest,
     pendingRequestedAt,
+    totalSupply,
+    maxExitBps,
+    maxExitShares,
     isLoading: isLoading && !!address,
     refetch,
   }
