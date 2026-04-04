@@ -11,6 +11,9 @@ import "./FundVault.sol";
  */
 contract VaultFactory is Ownable {
     address[] public vaults;
+    /// @notice O(1) legitimacy check — prevents phishing via fake vaults that
+    ///         share the factory address but weren't deployed through it.
+    mapping(address => bool) public isVault;
 
     event VaultDeployed(
         address indexed vault,
@@ -47,6 +50,7 @@ contract VaultFactory is Ownable {
         v.renounceRole(v.DEFAULT_ADMIN_ROLE(), address(this));
 
         vaults.push(address(v));
+        isVault[address(v)] = true;
         emit VaultDeployed(address(v), usdc, name, symbol);
         return address(v);
     }

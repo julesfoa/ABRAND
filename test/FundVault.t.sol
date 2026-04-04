@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 
 import "forge-std/Test.sol";
 import "../src/FundVault.sol";
+import "../src/VaultFactory.sol";
 import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 
 /// @dev Minimal USDC mock (6 decimals)
@@ -493,5 +494,43 @@ contract FundVaultTest is Test {
         vm.expectRevert("FundVault: caller not whitelisted");
         vault.deposit(100 * ONE_USDC, manager);
         vm.stopPrank();
+    }
+}
+
+// ── VaultFactory tests ────────────────────────────────────────────────────────
+
+contract VaultFactoryTest is Test {
+    VaultFactory factory;
+    MockUSDC usdc;
+    address stranger = makeAddr("stranger");
+
+    function setUp() public {
+        usdc = new MockUSDC();
+        factory = new VaultFactory();
+    }
+
+    function test_deployVault_registersInMapping() public {
+        address v = factory.deployVault(address(usdc), "Test Fund", "TF", 1e6, 1 hours);
+        assertTrue(factory.isVault(v), "vault should be registered");
+        assertEq(factory.vaultCount(), 1);
+        assertEq(factory.vaults(0), v);
+    }
+
+    function test_deployVault_transfersAdminToDeployer() public {
+        address v = factory.deployVault(address(usdc), "Test Fund", "TF", 1e6, 1 hours);
+        FundVault vault = FundVault(v);
+        assertTrue(vault.hasRole(vault.DEFAULT_ADMIN_ROLE(), address(this)));
+        assertFalse(vault.hasRole(vault.DEFAULT_ADMIN_ROLE(), address(factory)),
+            "factory should not retain admin");
+    }
+
+    function test_deployVault_nonOwner_reverts() public {
+        vm.prank(stranger);
+        vm.expectRevert();
+        factory.deployVault(address(usdc), "Fake Fund", "FF", 1e6, 1 hours);
+    }
+
+    function test_isVault_returnsFalseForArbitraryAddress() public view {
+        assertFalse(factory.isVault(address(0xdead)));
     }
 }
