@@ -21,13 +21,19 @@ export const ORACLE_ADDRESS_BY_CHAIN: Record<number, `0x${string}`> = {
   [ARC_TESTNET_ID]:  (process.env.NEXT_PUBLIC_ARC_ORACLE_ADDRESS ?? '') as `0x${string}`,
 }
 
+export const NAV_CONSUMER_ADDRESS_BY_CHAIN: Record<number, `0x${string}`> = {
+  [BASE_SEPOLIA_ID]: (process.env.NEXT_PUBLIC_NAV_CONSUMER_ADDRESS ?? '') as `0x${string}`,
+  [ARC_TESTNET_ID]:  (process.env.NEXT_PUBLIC_ARC_NAV_CONSUMER_ADDRESS ?? '') as `0x${string}`,
+}
+
 // ── Hook: returns addresses for the connected chain ───────────────────────────
 export function useContractAddresses() {
   const chainId = useChainId()
   return {
-    vaultAddress:  VAULT_ADDRESS_BY_CHAIN[chainId]  ?? VAULT_ADDRESS_BY_CHAIN[BASE_SEPOLIA_ID],
-    usdcAddress:   USDC_ADDRESS_BY_CHAIN[chainId]   ?? USDC_ADDRESS_BY_CHAIN[BASE_SEPOLIA_ID],
-    oracleAddress: ORACLE_ADDRESS_BY_CHAIN[chainId] ?? ORACLE_ADDRESS_BY_CHAIN[BASE_SEPOLIA_ID],
+    vaultAddress:       VAULT_ADDRESS_BY_CHAIN[chainId]        ?? VAULT_ADDRESS_BY_CHAIN[BASE_SEPOLIA_ID],
+    usdcAddress:        USDC_ADDRESS_BY_CHAIN[chainId]         ?? USDC_ADDRESS_BY_CHAIN[BASE_SEPOLIA_ID],
+    oracleAddress:      ORACLE_ADDRESS_BY_CHAIN[chainId]       ?? ORACLE_ADDRESS_BY_CHAIN[BASE_SEPOLIA_ID],
+    navConsumerAddress: NAV_CONSUMER_ADDRESS_BY_CHAIN[chainId] ?? NAV_CONSUMER_ADDRESS_BY_CHAIN[BASE_SEPOLIA_ID],
   }
 }
 
@@ -143,7 +149,33 @@ export const fundVaultAbi = [
       { name: 'shares', type: 'uint256' },
       { name: 'navAtRequest', type: 'uint256' },
       { name: 'requestedAt', type: 'uint256' },
+      { name: 'disputed', type: 'bool' },
     ],
+  },
+  // Dispute + auto-release (Circle bounty)
+  {
+    name: 'disputeRedemption',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [{ name: 'investor', type: 'address' }],
+    outputs: [],
+  },
+  {
+    name: 'resolveDispute',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'investor', type: 'address' },
+      { name: 'approve', type: 'bool' },
+    ],
+    outputs: [],
+  },
+  {
+    name: 'claimRedemption',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [],
+    outputs: [],
   },
   // NAV management
   {
@@ -152,6 +184,37 @@ export const fundVaultAbi = [
     stateMutability: 'nonpayable',
     inputs: [{ name: 'newNav', type: 'uint256' }],
     outputs: [],
+  },
+  {
+    name: 'withdrawCapital',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'amount', type: 'uint256' },
+      { name: 'to',     type: 'address' },
+    ],
+    outputs: [],
+  },
+  {
+    name: 'adminForceUpdateNAV',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [{ name: 'newNav', type: 'uint256' }],
+    outputs: [],
+  },
+  {
+    name: 'navUpdatedAt',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
+  {
+    name: 'maxNavStaleness',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256' }],
   },
   // AccessControl writes
   {
@@ -195,6 +258,48 @@ export const fundVaultAbi = [
     stateMutability: 'view',
     inputs: [],
     outputs: [{ name: '', type: 'bool' }],
+  },
+  {
+    name: 'totalSupply',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
+  {
+    name: 'maxExitBps',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
+  {
+    name: 'setMaxExitBps',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [{ name: 'bps', type: 'uint256' }],
+    outputs: [],
+  },
+  // ERC4626 Deposit event
+  {
+    name: 'Deposit',
+    type: 'event',
+    inputs: [
+      { name: 'caller',  type: 'address', indexed: true },
+      { name: 'owner',   type: 'address', indexed: true },
+      { name: 'assets',  type: 'uint256', indexed: false },
+      { name: 'shares',  type: 'uint256', indexed: false },
+    ],
+  },
+  // RedemptionRequested event
+  {
+    name: 'RedemptionRequested',
+    type: 'event',
+    inputs: [
+      { name: 'investor',   type: 'address', indexed: true },
+      { name: 'shares',     type: 'uint256', indexed: false },
+      { name: 'navAtRequest', type: 'uint256', indexed: false },
+    ],
   },
 ] as const
 
@@ -274,3 +379,93 @@ export function parseShares(amount: string): bigint {
 export function formatNAV(raw: bigint): string {
   return `$${(Number(raw) / 1e6).toFixed(4)}`
 }
+
+// NAVConsumer ABI (CRE report receiver + auditor management)
+export const navConsumerAbi = [
+  {
+    name: 'onReport',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [{ name: 'report', type: 'bytes' }],
+    outputs: [],
+  },
+  {
+    name: 'isAuditor',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [{ name: '', type: 'address' }],
+    outputs: [{ name: '', type: 'bool' }],
+  },
+  {
+    name: 'latestNav',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
+  {
+    name: 'lastUpdatedAt',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
+  {
+    name: 'lastNonce',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
+  {
+    name: 'lastBenchmarkPrice',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'int256' }],
+  },
+  {
+    name: 'vault',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'address' }],
+  },
+  {
+    name: 'refreshBenchmark',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [],
+    outputs: [],
+  },
+] as const
+
+// NAVOracle ABI (legacy Functions path + submitSignedNAV)
+export const navOracleAbi = [
+  {
+    name: 'submitSignedNAV',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'nav', type: 'uint256' },
+      { name: 'timestamp', type: 'uint256' },
+      { name: 'nonce', type: 'uint256' },
+      { name: 'sig', type: 'bytes' },
+    ],
+    outputs: [],
+  },
+  {
+    name: 'isAuditor',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [{ name: '', type: 'address' }],
+    outputs: [{ name: '', type: 'bool' }],
+  },
+  {
+    name: 'lastNonce',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
+] as const

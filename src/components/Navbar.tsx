@@ -43,6 +43,9 @@ export function Navbar() {
             <Link href="/manage" className="text-muted hover:text-text transition-colors">
               Manage
             </Link>
+            <Link href="/auditor" className="text-muted hover:text-text transition-colors">
+              Auditor
+            </Link>
             <Link href="/admin" className="text-muted hover:text-text transition-colors">
               Admin
             </Link>
