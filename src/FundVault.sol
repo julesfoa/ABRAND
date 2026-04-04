@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+import "@openzeppelin/contracts/token/ERC20/extensions/ERC4626.sol";
+import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import "@openzeppelin/contracts/access/AccessControl.sol";
+import "@openzeppelin/contracts/utils/Pausable.sol";
+
+/**
+ * @title FundVault
+ * @notice On-chain fund vehicle. Investors deposit USDC and receive share tokens
+ *         representing a proportional claim on the fund's NAV. Share price starts
+ *         at $1 and appreciates as the off-chain fund generates returns.
+ *
+ * REDEMPTION MODEL (queue-based, not instant):
+ *   requestRedeem() → shares escrowed, NAV locked
+ *       │
+ *       ├── cancelRedemption() → shares returned to investor
+ *       │
+ *       └── fulfillRedemption() [manager] → USDC sent, shares burned
+ *
+ * NAV UPDATE MODEL:
+ *   Primary path: NAVOracle (Chainlink Functions) → updateNAV()
+ *   Emergency path: NAV_UPDATER_ROLE holder → updateNAV() directly
+ *
+ *   Oracle address change requires a 24h timelock:
+ *     proposeOracle(address) → 24h → acceptOracle()
+ *
+ * ACCOUNTING:
+ *   totalAssets() = USDC in vault − pendingRedemptionValue
+ *   Share pricing uses navPerShare, NOT totalAssets() — critical override.
+ *   (Default ERC4626 uses totalAssets() for share math; wrong for managed funds
+ *   where capital is deployed off-chain and NAV is attested separately.)
+ *
+ * DECIMAL HANDLING:
+ *   USDC = 6 decimals, shares = 18 decimals.
+ *   _decimalsOffset() = 12 prevents the ERC4626 inflation attack.
+ *   navPerShare is in USDC units (1e6 = $1.00).
+ *   Formula: shares = assets * 1e18 / navPerShare
+ *            usdc   = shares * navPerShare / 1e18
+ */
+contract FundVault is ERC4626, AccessControl, Pausable {
+    using SafeERC20 for IERC20;
+
+    // ── Roles ────────────────────────────────────────────────────────────────
+    bytes32 public constant INVESTOR_ROLE    = keccak256("INVESTOR_ROLE");
+    bytes32 public constant NAV_UPDATER_ROLE = keccak256("NAV_UPDATER_ROLE");
+    bytes32 public constant PAUSER_ROLE      = keccak256("PAUSER_ROLE");
+
+    // ── NAV state ────────────────────────────────────────────────────────────
+    // navPerShare denominated in USDC units (1e6 = $1.00/share).
+    uint256 public navPerShare;
+    uint256 public navUpdatedAt;
+    uint256 public immutable maxNavStaleness;
+    uint256 public constant MAX_NAV_CHANGE_BPS = 1000; // 10% per update
+
+    // ── Oracle timelock ──────────────────────────────────────────────────────
+    // The oracle (NAVOracle.sol) holds NAV_UPDATER_ROLE. Changing the oracle
+    // address requires a 24h delay so investors can exit before an unknown
+    // contract gains write access to navPerShare.
+    address public pendingOracle;
+    address public currentOracle;
+    uint256 public oracleChangeAt;
+    uint256 public constant ORACLE_TIMELOCK = 24 hours;
+
+    event OracleChangeProposed(address indexed newOracle, uint256 effectiveAt);
+    event OracleAccepted(address indexed newOracle);
+
+    // ── Redemption queue ─────────────────────────────────────────────────────
+    struct RedemptionRequest {
+        uint256 shares;
+        uint256 navAtRequest; // NAV locked at request time
+        uint256 requestedAt;
+    }
+
+    mapping(address => RedemptionRequest) public redemptionRequests;
+    uint256 public pendingRedemptionValue;
+
+    // ── Events ───────────────────────────────────────────────────────────────
+    event NAVUpdated(uint256 newNav, uint256 timestamp);
+    event RedemptionRequested(address indexed investor, uint256 shares, uint256 navAtRequest);
+    event RedemptionCancelled(address indexed investor, uint256 shares);
+    event RedemptionFulfilled(address indexed investor, uint256 shares, uint256 usdcOut);
+
+    // ── Constructor ──────────────────────────────────────────────────────────
+    constructor(
+        address usdc,
+        string memory name,
+        string memory symbol,
+        uint256 initialNav,
+        uint256 _maxNavStaleness
+    ) ERC4626(IERC20(usdc)) ERC20(name, symbol) {
+        require(initialNav > 0, "FundVault: nav must be > 0");
+        navPerShare = initialNav;
+        navUpdatedAt = block.timestamp;
+        maxNavStaleness = _maxNavStaleness;
+
+        _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
+        _grantRole(NAV_UPDATER_ROLE, msg.sender);
+        _grantRole(PAUSER_ROLE, msg.sender);
+    }
+
+    // ── Modifiers ────────────────────────────────────────────────────────────
+
+    modifier navFresh() {
+        require(
+            block.timestamp - navUpdatedAt <= maxNavStaleness,
+            "FundVault: NAV stale"
+        );
+        _;
+    }
+
+    // ── ERC4626 overrides ────────────────────────────────────────────────────
+
+    // 12-decimal offset prevents the inflation attack.
+    function _decimalsOffset() internal pure override returns (uint8) {
+        return 12;
+    }
+
+    // Exclude USDC already spoken for by pending redemptions.
+    function totalAssets() public view override returns (uint256) {
+        uint256 balance = IERC20(asset()).balanceOf(address(this));
+        return balance > pendingRedemptionValue
+            ? balance - pendingRedemptionValue
+            : 0;
+    }
+
+    /**
+     * @notice Override ERC4626 share math to use navPerShare, not totalAssets().
+     *
+     * Default ERC4626: shares = assets * totalSupply / totalAssets
+     * This is wrong for a managed fund: capital is deployed off-chain, so
+     * totalAssets() (vault USDC balance) does not reflect fund NAV.
+     *
+     * At NAV 1.05e6: deposit 100 USDC → ~95.2e18 shares (correct dilution).
+     *
+     * NOTE: OZ ERC4626 deposit/mint use previewDeposit/previewMint which call
+     * the internal _convertToShares — bypassing convertToShares overrides.
+     * We must also override the preview functions to enforce NAV-based pricing.
+     */
+    function convertToShares(uint256 assets) public view override returns (uint256) {
+        uint256 nav = navPerShare; // single SLOAD
+        require(nav > 0, "FundVault: nav not set");
+        return (assets * 1e18) / nav;
+    }
+
+    function convertToAssets(uint256 shares) public view override returns (uint256) {
+        uint256 nav = navPerShare;
+        require(nav > 0, "FundVault: nav not set");
+        return (shares * nav) / 1e18;
+    }
+
+    // OZ ERC4626 deposit/mint route through these — must override to use NAV math.
+    function previewDeposit(uint256 assets) public view override returns (uint256) {
+        return convertToShares(assets);
+    }
+
+    function previewMint(uint256 shares) public view override returns (uint256) {
+        return convertToAssets(shares);
+    }
+
+    function previewRedeem(uint256 shares) public view override returns (uint256) {
+        return convertToAssets(shares);
+    }
+
+    function previewWithdraw(uint256 assets) public view override returns (uint256) {
+        return convertToShares(assets);
+    }
+
+    // Whitelist gate on deposits.
+    function _deposit(address caller, address receiver, uint256 assets, uint256 shares)
+        internal override whenNotPaused navFresh
+    {
+        require(assets > 0, "FundVault: amount must be > 0");
+        require(hasRole(INVESTOR_ROLE, receiver), "FundVault: not whitelisted");
+        super._deposit(caller, receiver, assets, shares);
+    }
+
+    // Disable standard ERC4626 withdraw/redeem — use requestRedeem queue instead.
+    function _withdraw(address, address, address, uint256, uint256) internal pure override {
+        revert("FundVault: use requestRedeem");
+    }
+
+    // ── Oracle timelock ──────────────────────────────────────────────────────
+
+    /**
+     * @notice Propose a new oracle address. After 24h, anyone can call acceptOracle().
+     *         The oracle must be granted NAV_UPDATER_ROLE separately (or via acceptOracle).
+     */
+    function proposeOracle(address newOracle) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        require(newOracle != address(0), "FundVault: zero address");
+        pendingOracle = newOracle;
+        oracleChangeAt = block.timestamp + ORACLE_TIMELOCK;
+        emit OracleChangeProposed(newOracle, oracleChangeAt);
+    }
+
+    /**
+     * @notice Accept the proposed oracle after the 24h timelock.
+     *         Grants NAV_UPDATER_ROLE to new oracle and revokes it from the previous oracle.
+     */
+    function acceptOracle() external {
+        require(pendingOracle != address(0), "FundVault: no pending oracle");
+        require(block.timestamp >= oracleChangeAt, "FundVault: timelock active");
+        address oracle = pendingOracle;
+        pendingOracle = address(0);
+        // Revoke old oracle before granting new one
+        if (currentOracle != address(0)) {
+            _revokeRole(NAV_UPDATER_ROLE, currentOracle);
+        }
+        currentOracle = oracle;
+        _grantRole(NAV_UPDATER_ROLE, oracle);
+        emit OracleAccepted(oracle);
+    }
+
+    // ── NAV management ───────────────────────────────────────────────────────
+
+    /**
+     * @notice Update navPerShare. Called by NAVOracle (primary) or directly
+     *         by NAV_UPDATER_ROLE holder (emergency fallback if oracle is down).
+     */
+    function updateNAV(uint256 newNav) external onlyRole(NAV_UPDATER_ROLE) {
+        _applyNAV(newNav);
+    }
+
+    function _applyNAV(uint256 newNav) internal {
+        require(newNav > 0, "FundVault: nav must be > 0");
+        uint256 current = navPerShare;
+        uint256 delta = newNav > current
+            ? ((newNav - current) * 10000) / current
+            : ((current - newNav) * 10000) / current;
+        require(delta <= MAX_NAV_CHANGE_BPS, "FundVault: NAV change too large");
+        navPerShare = newNav;
+        navUpdatedAt = block.timestamp;
+        emit NAVUpdated(newNav, block.timestamp);
+    }
+
+    // ── Redemption queue ─────────────────────────────────────────────────────
+
+    /**
+     * @notice Request to redeem shares. Shares are escrowed (not burned) until
+     *         fulfillment. NAV is locked at request time.
+     */
+    function requestRedeem(uint256 shares) external whenNotPaused navFresh {
+        require(shares > 0, "FundVault: shares must be > 0");
+        require(redemptionRequests[msg.sender].shares == 0, "FundVault: request pending");
+        require(balanceOf(msg.sender) >= shares, "FundVault: insufficient shares");
+
+        uint256 owed = (shares * navPerShare) / 1e18;
+        pendingRedemptionValue += owed;
+
+        _transfer(msg.sender, address(this), shares);
+
+        redemptionRequests[msg.sender] = RedemptionRequest({
+            shares: shares,
+            navAtRequest: navPerShare,
+            requestedAt: block.timestamp
+        });
+
+        emit RedemptionRequested(msg.sender, shares, navPerShare);
+    }
+
+    /**
+     * @notice Cancel a pending redemption. Shares are returned.
+     */
+    function cancelRedemption() external {
+        RedemptionRequest memory r = redemptionRequests[msg.sender];
+        require(r.shares > 0, "FundVault: no pending request");
+
+        uint256 owed = (r.shares * r.navAtRequest) / 1e18;
+        pendingRedemptionValue -= owed;
+
+        delete redemptionRequests[msg.sender];
+        _transfer(address(this), msg.sender, r.shares);
+
+        emit RedemptionCancelled(msg.sender, r.shares);
+    }
+
+    /**
+     * @notice Fulfill a redemption. Payout calculated from NAV locked at request time.
+     *         Vault must hold sufficient USDC before calling.
+     */
+    function fulfillRedemption(address investor) external onlyRole(NAV_UPDATER_ROLE) {
+        RedemptionRequest memory r = redemptionRequests[investor];
+        require(r.shares > 0, "FundVault: no pending request");
+
+        uint256 usdcOut = (r.shares * r.navAtRequest) / 1e18;
+        require(usdcOut > 0, "FundVault: dust redemption");
+        pendingRedemptionValue -= usdcOut;
+
+        delete redemptionRequests[investor];
+        _burn(address(this), r.shares);
+
+        IERC20(asset()).safeTransfer(investor, usdcOut);
+
+        emit RedemptionFulfilled(investor, r.shares, usdcOut);
+    }
+
+    // ── Pause ────────────────────────────────────────────────────────────────
+
+    function pause() external onlyRole(PAUSER_ROLE) { _pause(); }
+    function unpause() external onlyRole(PAUSER_ROLE) { _unpause(); }
+}
